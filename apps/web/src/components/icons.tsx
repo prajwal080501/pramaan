@@ -102,4 +102,26 @@ export const Icons = {
       <path d="M6 9l6 6 6-6" />
     </Icon>
   ),
+  ChevronLeft: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M15 5l-7 7 7 7" />
+    </Icon>
+  ),
+  ChevronRight: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M9 5l7 7-7 7" />
+    </Icon>
+  ),
+  ArrowUp: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M12 19V5M6 11l6-6 6 6" />
+    </Icon>
+  ),
+  Ellipsis: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p} fill="currentColor" stroke="none">
+      <circle cx="6" cy="12" r="1.6" />
+      <circle cx="12" cy="12" r="1.6" />
+      <circle cx="18" cy="12" r="1.6" />
+    </Icon>
+  ),
 };

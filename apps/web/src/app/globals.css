@@ -1,24 +1,54 @@
 @import "tailwindcss";
 
+/*
+ * Design tokens follow Apple's Human Interface Guidelines (light appearance):
+ * system font, label/fill/separator colours, systemBlue accent, grouped backgrounds,
+ * rounded "continuous" corners and spring motion.
+ */
 @theme inline {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", var(--font-geist-sans),
+    system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", var(--font-geist-mono), Menlo, monospace;
 
-  /* One calm accent. Change these to re-theme the whole app. */
-  --color-brand-50: #f2f7fd;
-  --color-brand-100: #e3eefa;
-  --color-brand-200: #c9dcf4;
-  --color-brand-300: #a2c3eb;
-  --color-brand-400: #74a3de;
-  --color-brand-500: #4f86d1;
-  --color-brand-600: #3d6eb8;
-  --color-brand-700: #335a95;
-  --color-brand-800: #2d4c7a;
-  --color-brand-900: #283f63;
+  /* Accent: systemBlue. 600 is the filled-button colour (white text passes WCAG AA). */
+  --color-brand-50: #eef5ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #b8d6fd;
+  --color-brand-300: #84b8fb;
+  --color-brand-400: #3d94f8;
+  --color-brand-500: #007aff;
+  --color-brand-600: #0071e3;
+  --color-brand-700: #0062c4;
+  --color-brand-800: #004f9e;
+  --color-brand-900: #003d7a;
 
-  --animate-fade-in: fade-in 0.25s ease-out both;
-  --animate-slide-up: slide-up 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
-  --animate-scale-in: scale-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+  /* Labels (primary → quaternary) */
+  --color-label: #1d1d1f;
+  --color-label-2: #6e6e73;
+  --color-label-3: #8e8e93;
+  --color-label-4: #c7c7cc;
+
+  /* Backgrounds, fills, separators */
+  --color-canvas: #f5f5f7;
+  --color-grouped: #f2f2f7;
+  --color-fill: #e9e9eb;
+  --color-fill-2: #f2f2f7;
+  --color-separator: rgb(60 60 67 / 0.13);
+
+  /* System colours, text-safe shades plus tinted backgrounds */
+  --color-sys-green: #1f7a36;
+  --color-sys-green-bg: #e8f7ec;
+  --color-sys-orange: #b25000;
+  --color-sys-orange-bg: #fff4e5;
+  --color-sys-red: #d70015;
+  --color-sys-red-bg: #ffebec;
+
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --animate-fade-in: fade-in 0.2s ease-out both;
+  --animate-slide-up: slide-up 0.35s cubic-bezier(0.32, 0.72, 0, 1) both;
+  --animate-sheet-in: sheet-in 0.4s cubic-bezier(0.32, 0.72, 0, 1) both;
+  --animate-alert-in: alert-in 0.25s cubic-bezier(0.32, 0.72, 0, 1) both;
   --animate-shimmer: shimmer 1.4s linear infinite;
   --animate-blink: blink 1s steps(2, start) infinite;
   --animate-bounce-dot: bounce-dot 1.2s ease-in-out infinite;
@@ -28,12 +58,16 @@
     to { opacity: 1; }
   }
   @keyframes slide-up {
-    from { opacity: 0; transform: translateY(8px); }
+    from { opacity: 0; transform: translateY(10px); }
     to { opacity: 1; transform: translateY(0); }
   }
-  @keyframes scale-in {
-    from { opacity: 0; transform: scale(0.96) translateY(4px); }
-    to { opacity: 1; transform: scale(1) translateY(0); }
+  @keyframes sheet-in {
+    from { opacity: 0; transform: translateY(24px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes alert-in {
+    from { opacity: 0; transform: scale(1.08); }
+    to { opacity: 1; transform: scale(1); }
   }
   @keyframes shimmer {
     from { background-position: -200% 0; }
@@ -43,19 +77,43 @@
     to { visibility: hidden; }
   }
   @keyframes bounce-dot {
-    0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
-    40% { transform: translateY(-4px); opacity: 1; }
+    0%, 80%, 100% { transform: translateY(0); opacity: 0.35; }
+    40% { transform: translateY(-3px); opacity: 1; }
   }
 }
 
 body {
-  @apply bg-slate-50 font-sans text-slate-900 antialiased;
+  @apply bg-canvas font-sans text-label antialiased;
+  font-size: 15px;
+  line-height: 1.4;
+  -webkit-tap-highlight-color: transparent;
 }
 
-/* Loading placeholder: a soft sweep instead of a static grey block. */
+::selection {
+  background: rgb(0 122 255 / 0.22);
+}
+
+/* macOS-style focus ring, for keyboard users only. Text fields draw their own. */
+:focus-visible {
+  outline: 3px solid rgb(0 122 255 / 0.45);
+  outline-offset: 1px;
+}
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
+/* Translucent material for toolbars (like NSVisualEffectView / UIBlurEffect). */
+.material {
+  background: rgb(255 255 255 / 0.72);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+/* Loading placeholder. */
 .skeleton {
   @apply animate-shimmer rounded-md;
-  background: linear-gradient(90deg, #eef2f7 25%, #e2e8f0 37%, #eef2f7 63%);
+  background: linear-gradient(90deg, #ececf0 25%, #e1e1e6 37%, #ececf0 63%);
   background-size: 400% 100%;
 }
 

@@ -1,33 +1,36 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icons } from "./icons";
 
 export { Icons };
 
-/* ---------- Spinner ---------- */
+/* ---------- Spinner: the macOS/iOS activity indicator (fading spokes) ---------- */
 
-export function Spinner({ className = "h-3 w-3" }: { className?: string }) {
+export function Spinner({ className = "h-3.5 w-3.5" }: { className?: string }) {
   return (
-    <svg className={`animate-spin ${className}`} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+    <svg className={`animate-spin [animation-duration:0.9s] ${className}`} viewBox="0 0 24 24" aria-hidden="true">
+      {Array.from({ length: 8 }, (_, i) => (
+        <rect
+          key={i}
+          x="11"
+          y="2"
+          width="2"
+          height="6"
+          rx="1"
+          fill="currentColor"
+          opacity={0.25 + (i / 8) * 0.75}
+          transform={`rotate(${i * 45} 12 12)`}
+        />
+      ))}
     </svg>
   );
 }
 
-/* ---------- Modal: rendered on <body>; backdrop click and Escape close it; animates in ---------- */
+/* ---------- Escape key + body scroll lock, shared by sheets and alerts ---------- */
 
-export function Modal({
-  onClose,
-  children,
-  className = "max-w-md",
-}: {
-  onClose: () => void;
-  children: ReactNode;
-  className?: string;
-}) {
+function useDismiss(onClose: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -38,17 +41,33 @@ export function Modal({
       document.body.style.overflow = overflow;
     };
   }, [onClose]);
+}
+
+/* ---------- Modal: a sheet rendered on <body>; backdrop click and Escape close it ---------- */
+
+export function Modal({
+  onClose,
+  children,
+  className = "max-w-md",
+}: {
+  onClose: () => void;
+  children: ReactNode;
+  className?: string;
+}) {
+  useDismiss(onClose);
 
   // Portal to <body>: an animated or transformed ancestor would otherwise trap the dialog
-  // under the sticky top bar (it creates a new stacking context).
+  // under the sticky toolbar (it creates a new stacking context).
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 px-4 py-6 backdrop-blur-sm animate-fade-in sm:px-8 sm:py-12"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/25 pt-10 animate-fade-in sm:items-center sm:px-8 sm:py-12"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       role="dialog"
       aria-modal="true"
     >
-      <div className={`w-full animate-scale-in rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/5 ${className}`}>
+      <div
+        className={`w-full animate-sheet-in overflow-hidden rounded-t-[14px] bg-white shadow-[0_20px_60px_rgb(0_0_0/0.18),0_0_0_0.5px_rgb(0_0_0/0.08)] sm:rounded-[14px] ${className}`}
+      >
         {children}
       </div>
     </div>,
@@ -56,34 +75,170 @@ export function Modal({
   );
 }
 
+/** Sheet header: title + optional subtitle, and the round grey close button iOS uses. */
 export function ModalHeader({ title, subtitle, onClose }: { title: ReactNode; subtitle?: ReactNode; onClose: () => void }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
+    <div className="flex items-start justify-between gap-4 px-5 pb-3 pt-5">
       <div className="min-w-0">
-        <h3 className="truncate font-semibold text-slate-900">{title}</h3>
-        {subtitle && <p className="mt-1 text-xs text-slate-500">{subtitle}</p>}
+        <h3 className="truncate text-[17px] font-semibold tracking-tight text-label">{title}</h3>
+        {subtitle && <p className="mt-0.5 text-[13px] text-label-2">{subtitle}</p>}
       </div>
-      <button
-        onClick={onClose}
-        className="-mr-1 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-        aria-label="Close"
-        title="Close (Esc)"
-      >
-        <Icons.Close className="h-5 w-5" />
+      <button onClick={onClose} className={btnClose} aria-label="Close" title="Close (Esc)">
+        <Icons.Close className="h-3.5 w-3.5" strokeWidth={2.6} />
       </button>
     </div>
   );
 }
 
+/* ---------- Alert: centred, compact, Cancel + action side by side (like UIAlertController) ---------- */
+
+type ConfirmOptions = {
+  title: string;
+  message?: string;
+  confirmLabel?: string;
+  destructive?: boolean;
+};
+
+const ConfirmContext = createContext<((o: ConfirmOptions) => Promise<boolean>) | null>(null);
+
+/** `const confirm = useConfirm(); if (await confirm({ title: "Delete?" })) …` */
+export function useConfirm() {
+  const ctx = useContext(ConfirmContext);
+  if (!ctx) throw new Error("useConfirm must be used inside <ConfirmProvider>");
+  return ctx;
+}
+
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [options, setOptions] = useState<ConfirmOptions | null>(null);
+  const resolver = useRef<((ok: boolean) => void) | null>(null);
+
+  const confirm = useCallback((o: ConfirmOptions) => {
+    resolver.current?.(false);
+    setOptions(o);
+    return new Promise<boolean>((resolve) => {
+      resolver.current = resolve;
+    });
+  }, []);
+
+  const close = useCallback((ok: boolean) => {
+    resolver.current?.(ok);
+    resolver.current = null;
+    setOptions(null);
+  }, []);
+
+  return (
+    <ConfirmContext.Provider value={confirm}>
+      {children}
+      {options && <Alert options={options} onClose={close} />}
+    </ConfirmContext.Provider>
+  );
+}
+
+function Alert({ options, onClose }: { options: ConfirmOptions; onClose: (ok: boolean) => void }) {
+  const cancel = useCallback(() => onClose(false), [onClose]);
+  useDismiss(cancel);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  // Focus the safe choice, so Return never confirms a destructive action by accident.
+  useEffect(() => cancelRef.current?.focus(), []);
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/25 p-6 animate-fade-in"
+      onMouseDown={(e) => e.target === e.currentTarget && cancel()}
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="alert-title"
+    >
+      <div className="w-full max-w-[290px] animate-alert-in overflow-hidden rounded-[14px] bg-white/95 text-center shadow-[0_20px_60px_rgb(0_0_0/0.2)] backdrop-blur-xl">
+        <div className="px-5 pb-4 pt-5">
+          <h2 id="alert-title" className="text-[17px] font-semibold leading-snug text-label">
+            {options.title}
+          </h2>
+          {options.message && <p className="mt-1 text-[13px] leading-snug text-label">{options.message}</p>}
+        </div>
+        <div className="grid grid-cols-2 border-t border-separator">
+          <button
+            ref={cancelRef}
+            onClick={cancel}
+            className="h-11 text-[17px] text-brand-600 transition-colors hover:bg-black/[0.04] active:bg-black/[0.08]"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={() => onClose(true)}
+            className={`h-11 border-l border-separator text-[17px] font-semibold transition-colors hover:bg-black/[0.04] active:bg-black/[0.08] ${
+              options.destructive ? "text-sys-red" : "text-brand-600"
+            }`}
+          >
+            {options.confirmLabel ?? "OK"}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+/* ---------- Status: coloured dot + secondary label (how Apple shows state in lists) ---------- */
+
+export type Tone = "green" | "orange" | "red" | "blue" | "gray";
+
+export function StatusDot({ tone, pulse = false }: { tone: Tone; pulse?: boolean }) {
+  const color = {
+    green: "bg-[#34c759]",
+    orange: "bg-[#ff9500]",
+    red: "bg-[#ff3b30]",
+    blue: "bg-brand-500",
+    gray: "bg-label-4",
+  }[tone];
+  return (
+    <span className="relative flex h-2 w-2 shrink-0">
+      {pulse && <span className={`absolute inset-0 animate-ping rounded-full opacity-60 ${color}`} />}
+      <span className={`relative h-2 w-2 rounded-full ${color}`} />
+    </span>
+  );
+}
+
 /* ---------- Shared class names ---------- */
 
-export const btnPrimary =
-  "inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100";
+const btnBase =
+  "inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition-[background-color,transform,opacity] duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
 
-export const btnGhost =
-  "inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900";
+const BUTTON_TONE = {
+  /** Filled capsule: the one primary action on a screen. */
+  primary: "bg-brand-600 text-white hover:bg-brand-700",
+  /** Grey capsule with tinted text: secondary actions. */
+  secondary: "bg-fill text-brand-600 hover:bg-[#dedee3]",
+  /** Plain tinted text, like a toolbar or navigation bar item. */
+  ghost: "text-brand-600 hover:bg-black/[0.04]",
+};
+
+const BUTTON_SIZE = {
+  sm: "h-8 px-3 text-[14px]",
+  md: "h-9 px-4 text-[15px]",
+  lg: "h-11 px-5 text-[17px]",
+};
+
+/** Capsule button classes. Pick a size here instead of overriding h-/px-/text- at the call site. */
+export const button = (tone: keyof typeof BUTTON_TONE, size: keyof typeof BUTTON_SIZE = "md") =>
+  `${btnBase} ${BUTTON_SIZE[size]} ${BUTTON_TONE[tone]}`;
+
+export const btnPrimary = button("primary");
+export const btnSecondary = button("secondary");
+export const btnGhost = button("ghost");
+
+/** Round icon-only button: layout only, the caller sets colour and hover. */
+export const btnIcon =
+  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors active:scale-95";
+
+/** The small round grey close button on sheets. */
+export const btnClose =
+  "inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-fill text-label-2 transition-colors hover:bg-[#dedee3] hover:text-label";
 
 export const inputClass =
-  "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm transition placeholder:text-slate-400 focus:border-brand-400 focus:outline-none focus:ring-4 focus:ring-brand-500/10";
+  "h-11 w-full rounded-[10px] bg-fill-2 px-3.5 text-[15px] text-label ring-1 ring-transparent transition placeholder:text-label-3 focus:bg-white focus:ring-[3px] focus:ring-brand-500/35";
 
-export const panelClass = "flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-white shadow-sm";
+/** A white rounded card on the grey canvas, like an inset grouped table. */
+export const panelClass =
+  "flex h-full flex-col overflow-hidden rounded-[14px] bg-white shadow-[0_0_0_0.5px_rgb(0_0_0/0.06),0_1px_3px_rgb(0_0_0/0.04)]";
+

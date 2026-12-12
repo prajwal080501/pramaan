@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Modal, ModalHeader, Spinner, btnGhost, btnPrimary, inputClass } from "./ui";
+import { Modal, ModalHeader, Spinner, btnPrimary, btnSecondary, inputClass } from "./ui";
 
 export default function CreateSpaceModal({
   onClose,
@@ -42,15 +42,15 @@ export default function CreateSpaceModal({
 
   return (
     <Modal onClose={onClose}>
-      <ModalHeader title="Create a new space" subtitle="Group related documents together." onClose={onClose} />
-      <form onSubmit={handleSubmit} className="p-5">
+      <ModalHeader title="New Space" subtitle="Group related documents, like one matter or project." onClose={onClose} />
+      <form onSubmit={handleSubmit} className="px-5 pb-5 pt-2">
         {error && (
-          <div className="mb-4 animate-slide-up rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+          <div className="mb-4 animate-slide-up rounded-[10px] bg-sys-red-bg px-3.5 py-2.5 text-[13px] text-sys-red" role="alert">
             {error}
           </div>
         )}
-        <label htmlFor="spaceName" className="mb-1.5 block text-sm font-medium text-slate-700">
-          Space name
+        <label htmlFor="spaceName" className="mb-1.5 block px-1 text-[13px] font-medium text-label-2">
+          Name
         </label>
         <input
           id="spaceName"
@@ -63,12 +63,12 @@ export default function CreateSpaceModal({
           placeholder="e.g. Contracts 2026"
         />
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className={btnGhost}>
+          <button type="button" onClick={onClose} className={btnSecondary}>
             Cancel
           </button>
           <button type="submit" disabled={loading || !name.trim()} className={btnPrimary}>
             {loading ? <Spinner className="h-4 w-4" /> : null}
-            {loading ? "Creating…" : "Create space"}
+            {loading ? "Creating…" : "Create"}
           </button>
         </div>
       </form>

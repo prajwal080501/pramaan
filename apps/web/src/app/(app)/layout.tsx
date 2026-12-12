@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Icons } from "@/components/ui";
+import { ConfirmProvider, Icons, button } from "@/components/ui";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -23,36 +23,34 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const display = user?.name || user?.email || "";
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <nav className="sticky top-0 z-40 border-b border-slate-200/70 bg-white/70 backdrop-blur-lg">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-          <Link href="/dashboard" className="group flex items-center gap-2 font-semibold text-slate-900">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600 ring-1 ring-brand-100 transition group-hover:scale-105">
-              <Icons.Logo className="h-4.5 w-4.5" />
-            </span>
-            Verbatix
-          </Link>
-          <div className="flex items-center gap-2">
-            {user && (
-              <div className="flex items-center gap-2 animate-fade-in">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700">
-                  {display.charAt(0).toUpperCase()}
-                </span>
-                <span className="hidden text-sm text-slate-600 sm:inline">{display}</span>
-              </div>
-            )}
-            <button
-              onClick={handleLogout}
-              className="ml-2 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
-              title="Log out"
-            >
-              <Icons.Logout className="h-4 w-4" />
-              <span className="hidden sm:inline">Log out</span>
-            </button>
+    <ConfirmProvider>
+      <div className="min-h-screen bg-canvas">
+        <nav className="material sticky top-0 z-40 border-b border-separator">
+          <div className="mx-auto flex h-13 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+            <Link href="/dashboard" className="flex items-center gap-2 text-[15px] font-semibold text-label">
+              <span className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-gradient-to-b from-[#2e8fff] to-brand-600 text-white shadow-[0_1px_3px_rgb(0_113_227/0.35)]">
+                <Icons.Logo className="h-4 w-4" />
+              </span>
+              Verbatix
+            </Link>
+            <div className="flex items-center gap-1">
+              {user && (
+                <div className="flex items-center gap-2 pr-1 animate-fade-in" title={user.email}>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-[#a1a1a6] to-[#86868b] text-[13px] font-semibold text-white">
+                    {display.charAt(0).toUpperCase()}
+                  </span>
+                  <span className="hidden text-[13px] text-label-2 sm:inline">{display}</span>
+                </div>
+              )}
+              <button onClick={handleLogout} className={button("ghost", "sm")} title="Log out">
+                <Icons.Logout className="h-4 w-4" />
+                <span className="hidden sm:inline">Log out</span>
+              </button>
+            </div>
           </div>
-        </div>
-      </nav>
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">{children}</main>
-    </div>
+        </nav>
+        <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">{children}</main>
+      </div>
+    </ConfirmProvider>
   );
 }

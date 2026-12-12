@@ -23,7 +23,7 @@ export default function PdfViewer({
         subtitle={page ? `Opened at page ${page}, where the cited passage is` : undefined}
         onClose={onClose}
       />
-      <div className="flex-1 bg-slate-100">
+      <div className="flex-1 border-t border-separator bg-[#525659]">
         <iframe
           key={`${docId}-${page ?? ""}`}
           src={`/api/spaces/${spaceId}/documents/${docId}${page ? `#page=${page}` : ""}`}

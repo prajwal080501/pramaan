@@ -32,9 +32,9 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
   const [viewingChunks, setViewingChunks] = useState<{ id: string; name: string } | null>(null);
 
   return (
-    <div className="flex flex-col gap-4 animate-fade-in lg:h-[calc(100vh-6.5rem)]">
+    <div className="flex flex-col gap-3 animate-fade-in lg:h-[calc(100dvh-5.75rem)]">
       <SpaceHeader name={spaceName} />
-      <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
       <div className="flex h-[26rem] flex-col lg:h-auto lg:min-h-0 lg:w-2/5">
         <DocumentPanel
           spaceId={spaceId}
@@ -72,19 +72,18 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
 
 function SpaceHeader({ name }: { name: string | null }) {
   return (
-    <div className="flex shrink-0 items-center gap-3">
+    <div className="flex shrink-0 flex-col gap-0.5">
       <Link
         href="/dashboard"
-        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 shadow-sm transition hover:border-brand-200 hover:text-brand-600"
-        title="All spaces"
-        aria-label="Back to all spaces"
+        className="-ml-1.5 inline-flex w-fit items-center gap-0.5 rounded-md py-0.5 pr-1.5 text-[15px] text-brand-600 transition-opacity hover:opacity-70"
       >
-        <Icons.ArrowLeft className="h-4 w-4" />
+        <Icons.ChevronLeft className="h-5 w-5" strokeWidth={2.2} />
+        Spaces
       </Link>
       {name ? (
-        <h1 className="animate-fade-in truncate text-lg font-semibold tracking-tight text-slate-900">{name}</h1>
+        <h1 className="animate-fade-in truncate text-[28px] font-bold leading-tight tracking-tight text-label">{name}</h1>
       ) : (
-        <div className="skeleton h-5 w-40" />
+        <div className="skeleton my-1.5 h-7 w-48" />
       )}
     </div>
   );
@@ -93,8 +92,8 @@ function SpaceHeader({ name }: { name: string | null }) {
 function PanelSkeleton({ title }: { title: string }) {
   return (
     <div className={panelClass}>
-      <div className="border-b border-slate-100 px-5 py-4">
-        <h2 className="font-semibold text-slate-900">{title}</h2>
+      <div className="border-b border-separator px-5 py-3.5">
+        <h2 className="text-[17px] font-semibold tracking-tight text-label">{title}</h2>
       </div>
       <div className="flex-1 space-y-3 p-5">
         <div className="skeleton h-4 w-3/4" />
@@ -107,9 +106,9 @@ function PanelSkeleton({ title }: { title: string }) {
 
 export function SpaceViewSkeleton() {
   return (
-    <div className="flex flex-col gap-4 lg:h-[calc(100vh-6.5rem)]">
+    <div className="flex flex-col gap-3 lg:h-[calc(100dvh-5.75rem)]">
       <SpaceHeader name={null} />
-      <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
         <div className="flex flex-col lg:w-2/5">
           <PanelSkeleton title="Documents" />
         </div>
