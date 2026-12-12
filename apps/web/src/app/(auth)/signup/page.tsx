@@ -54,7 +54,7 @@ export default function SignupPage() {
   return (
     <div className="rounded-2xl border border-slate-200/70 bg-white p-8 shadow-sm">
       <h1 className="mb-1 text-2xl font-semibold tracking-tight text-slate-900">Create an account</h1>
-      <p className="mb-6 text-sm text-slate-500">Get started with Chat Docs</p>
+      <p className="mb-6 text-sm text-slate-500">Get started with Verbatix</p>
 
       {error && (
         <div className="mb-4 animate-slide-up rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{error}</div>

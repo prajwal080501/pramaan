@@ -30,7 +30,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600 ring-1 ring-brand-100 transition group-hover:scale-105">
               <Icons.Logo className="h-4.5 w-4.5" />
             </span>
-            Chat Docs
+            Verbatix
           </Link>
           <div className="flex items-center gap-2">
             {user && (

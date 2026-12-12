@@ -1,4 +1,6 @@
-# Chat Docs
+# Verbatix
+
+*Formerly "Chat Docs". The repo and Docker project keep the old name.*
 
 Sign up, create a space, upload PDFs, and ask questions in plain language. Every answer cites the page it came from, and the app says "not found" rather than guess.
 

@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Chat Docs",
-  description: "Upload documents and chat with them using AI",
+  title: "Verbatix",
+  description: "Ask your documents. Every answer quotes and cites the page it came from.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
