@@ -2,7 +2,8 @@
  * End-to-end check of versioning, deletion and access control against the local database
  * and the running API.
  * Creates a throwaway user + space, exercises versioning, then deletes everything it created.
- * Costs a handful of embedding calls; never calls LlamaParse or the chat LLM.
+ * Costs a handful of embedding calls and summary calls; never calls LlamaParse or the chat LLM.
+ * Reminder emails go to the console provider, whatever EMAIL_PROVIDER says.
  *
  *   npm run dev                                  # API must be running on :4000
  *   npm run check:e2e -w apps/api
@@ -16,6 +17,8 @@ import { indexDocument } from "../ingest/pipeline.js";
 import { hybridSearch } from "../lib/retrieval.js";
 import { REDACTED_ANSWER } from "../lib/citations.js";
 import { chunkMarkdown } from "../parser/index.js";
+import { runDueAlerts } from "../lib/reminders.js";
+import { storeSuggestions } from "../lib/suggestions.js";
 
 const API = process.env.API_URL ?? "http://localhost:4000";
 const p = new PrismaClient();
@@ -218,6 +221,160 @@ try {
     pieces.length > 1 && pieces.every((c) => c.content.includes("Percent change, annual rate") && c.content.includes("| Account |")),
     `split table: all ${pieces.length} pieces carry the caption and header row`
   );
+
+  // 11. Matter details, parties, reminders and tasks (a fresh space: the first one was deleted above).
+  const created = await fetch(`${API}/api/spaces`, {
+    method: "POST",
+    headers: { cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Sharma v. Mehta", matterNumber: "2026/CIV/014", clientName: "R. Sharma" }),
+  }).then((r) => r.json());
+  const mApi = (path: string, method = "GET", body?: unknown, as = cookie, spaceId = created.id) =>
+    fetch(`${API}/api/spaces/${spaceId}${path}`, {
+      method,
+      headers: { cookie: as, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+  const matter = await (await mApi("/matter", "PATCH", { court: "Bombay High Court", caseNumber: "CS 123/2026", status: "on_hold" })).json();
+  check(
+    matter.matterNumber === "2026/CIV/014" && matter.court === "Bombay High Court" && matter.status === "on_hold",
+    "matter details: create with number/client, then update court and status"
+  );
+  check((await mApi("/matter", "PATCH", { status: "archived" })).status === 400, "matter: unknown status is rejected (400)");
+
+  const party = await (await mApi("/parties", "POST", { name: "Anil Mehta", role: "opposing_party", email: "anil@example.com" })).json();
+  const badParty = await mApi("/parties", "POST", { name: "X", role: "client", email: "not-an-email" });
+  const edited = await (await mApi(`/parties/${party.id}`, "PATCH", { phone: "+91 98765 43210" })).json();
+  check(badParty.status === 400 && edited.phone === "+91 98765 43210" && edited.email === "anil@example.com", "parties: create, validate, update");
+
+  // Access control: other users get 404, including for ids guessed under their own space.
+  const intruder = await p.user.create({ data: { email: `intruder-${Date.now()}@test.invalid`, passwordHash: "unused" } });
+  const intruderCookie = `token=${await signToken({ userId: intruder.id, email: intruder.email })}`;
+  const intruderSpace = await p.space.create({ data: { name: "intruder", userId: intruder.id } });
+  const statuses = [
+    (await mApi("/parties", "GET", undefined, intruderCookie)).status,
+    (await mApi("/matter", "GET", undefined, intruderCookie)).status,
+    (await mApi(`/parties/${party.id}`, "PATCH", { name: "Hacked" }, intruderCookie, intruderSpace.id)).status,
+    (await mApi(`/parties/${party.id}`, "DELETE", undefined, intruderCookie, intruderSpace.id)).status,
+  ];
+  check(statuses.every((s) => s === 404), `matter data of another user is 404 (got ${statuses.join(",")})`);
+
+  // Reminders: alert rows, the scheduler sends once, completing stops alerts.
+  const dueSoon = new Date(Date.now() + 2 * 60_000);
+  const reminder = await (await mApi("/reminders", "POST", { title: "File reply", dueAt: dueSoon.toISOString(), alertOffsets: [0, 1440] })).json();
+  const alerts = await p.reminderAlert.findMany({ where: { reminderId: reminder.id } });
+  check(alerts.length === 1, `only future alerts are created (1 of 2 offsets; got ${alerts.length})`);
+  const guessed = await mApi(`/reminders/${reminder.id}/complete`, "POST", undefined, intruderCookie, intruderSpace.id);
+  check(guessed.status === 404, "another user cannot complete this reminder (404)");
+
+  const provider = process.env.EMAIL_PROVIDER;
+  process.env.EMAIL_PROVIDER = "console";
+  await runDueAlerts(new Date(Date.now() + 3 * 60_000));
+  const sentOnce = await p.reminderAlert.findMany({ where: { reminderId: reminder.id } });
+  await runDueAlerts(new Date(Date.now() + 4 * 60_000));
+  const sentTwice = await p.reminderAlert.findMany({ where: { reminderId: reminder.id } });
+  if (provider === undefined) delete process.env.EMAIL_PROVIDER;
+  else process.env.EMAIL_PROVIDER = provider;
+  check(
+    sentOnce.length === 1 && sentOnce[0].sentAt !== null && sentOnce[0].lastError === null &&
+      sentTwice[0].sentAt?.getTime() === sentOnce[0].sentAt?.getTime(),
+    "due alert is emailed once; a second scheduler run does not resend it"
+  );
+
+  const later = await (await mApi("/reminders", "POST", { title: "Hearing", kind: "hearing", dueAt: new Date(Date.now() + 3 * 86_400_000).toISOString() })).json();
+  const before = await p.reminderAlert.count({ where: { reminderId: later.id, sentAt: null } });
+  await mApi(`/reminders/${later.id}/complete`, "POST");
+  const afterDone = await p.reminderAlert.count({ where: { reminderId: later.id, sentAt: null } });
+  await mApi(`/reminders/${later.id}/reopen`, "POST");
+  const afterReopen = await p.reminderAlert.count({ where: { reminderId: later.id, sentAt: null } });
+  check(before === 2 && afterDone === 0 && afterReopen === 2, `complete removes pending alerts, reopen restores them (${before}/${afterDone}/${afterReopen})`);
+
+  const allDay = await (await mApi("/reminders", "POST", { title: "Rent due", allDay: true, date: "2027-03-15" })).json();
+  check(allDay.dueAt === "2027-03-15T03:30:00.000Z", `all-day reminder is due 09:00 in the user's zone (got ${allDay.dueAt})`);
+
+  const upcoming = await (await fetch(`${API}/api/reminders/upcoming`, { headers: { cookie } })).json();
+  const intruderUpcoming = await (await fetch(`${API}/api/reminders/upcoming`, { headers: { cookie: intruderCookie } })).json();
+  check(
+    upcoming.reminders.some((r: { id: string }) => r.id === later.id) && intruderUpcoming.reminders.length === 0,
+    "upcoming list shows own reminders only"
+  );
+
+  const t1 = await (await mApi("/tasks", "POST", { title: "Collect originals" })).json();
+  const t2 = await (await mApi("/tasks", "POST", { title: "Brief counsel" })).json();
+  await mApi("/tasks/reorder", "POST", { ids: [t2.id, t1.id] });
+  await mApi(`/tasks/${t1.id}`, "PATCH", { done: true });
+  const tasks = await (await mApi("/tasks")).json();
+  check(tasks[0].id === t2.id && tasks[1].done === true, "tasks: add, reorder, complete");
+
+  // Suggestions: only items whose quote is really in the document; deleting the document clears them.
+  const lease =
+    `<!-- page: 1 -->\n\n# Leave and Licence Agreement\n\nThis agreement is between Priya Nair (Licensor) and ` +
+    `Kabir Shah (Licensee). The licence expires on 31 March 2031.\n\n<!-- page: 2 -->\n\n## Rent\n\nRent of INR 45,000 is payable monthly.`;
+  const leaseDoc = await p.document.create({
+    data: { name: "Lease.pdf", filePath: "uploads/x/none.pdf", spaceId: created.id, parseStatus: "done", contentHash: "lease-1" },
+  });
+  const stored = await storeSuggestions(leaseDoc.id, chunkMarkdown(lease), {
+    parties: [
+      { name: "Priya Nair", role: "client", organisation: "", page: 1, quote: "Priya Nair (Licensor)" },
+      { name: "Kabir Shah", role: "witness", organisation: "", page: 1, quote: "Kabir Shah (Licensee)" },
+      { name: "Invented Person", role: "other", organisation: "", page: 1, quote: "Invented Person signed" },
+      { name: "Anil Mehta", role: "other", organisation: "", page: 1, quote: "Priya Nair (Licensor)" },
+    ],
+    dates: [
+      { title: "Licence expires", date: "2031-03-31", kind: "deadline", page: 1, quote: "The licence expires on 31 March 2031" },
+      { title: "Made-up date", date: "2031-05-01", kind: "deadline", page: 1, quote: "due on 1 May 2031" },
+      { title: "Past date", date: "2020-01-01", kind: "deadline", page: 1, quote: "Rent of INR 45,000" },
+      { title: "Not a date", date: "2031-02-30", kind: "deadline", page: 1, quote: "Rent of INR 45,000" },
+    ],
+  });
+  check(
+    stored.parties === 2 && stored.dates === 1,
+    `suggestions keep quoted items only; drop invented, duplicate, past and invalid (got ${stored.parties} parties, ${stored.dates} dates)`
+  );
+  const sParties = (await (await mApi("/parties")).json()) as { id: string; name: string; status: string; sourceQuote: string | null; sourcePage: number | null }[];
+  const priya = sParties.find((x) => x.name === "Priya Nair")!;
+  const kabir = sParties.find((x) => x.name === "Kabir Shah")!;
+  check(priya?.status === "suggested" && priya.sourcePage === 1 && !!priya.sourceQuote, "suggested party carries page and quote");
+  const sReminders = (await (await mApi("/reminders")).json()) as { id: string; status: string; allDay: boolean }[];
+  const expiry = sReminders.find((r) => r.status === "suggested")!;
+  check(
+    expiry?.allDay === true && (await p.reminderAlert.count({ where: { reminderId: expiry.id } })) === 0,
+    "suggested date is all-day and sends no alerts until confirmed"
+  );
+  await mApi(`/parties/${priya.id}/confirm`, "POST", { role: "client" });
+  await mApi(`/reminders/${expiry.id}/confirm`, "POST", { title: "Licence expires", allDay: true, date: "2031-03-31" });
+  check((await p.reminderAlert.count({ where: { reminderId: expiry.id } })) === 2, "confirming a date schedules its alerts");
+
+  const delLease = await mApi(`/documents/${leaseDoc.id}`, "DELETE");
+  const priyaAfter = await p.party.findUnique({ where: { id: priya.id } });
+  const kabirAfter = await p.party.findUnique({ where: { id: kabir.id } });
+  const expiryAfter = await p.reminder.findUnique({ where: { id: expiry.id } });
+  check(
+    delLease.ok && kabirAfter === null && priyaAfter?.status === "active" && priyaAfter.sourceQuote === null &&
+      priyaAfter.sourceDocumentId === null && expiryAfter?.sourceQuote === null,
+    "deleting the document removes its suggestions and clears quotes on confirmed items"
+  );
+
+  // A new version replaces the old version's open suggestions.
+  const v1Lease = await p.document.create({
+    data: { name: "Lease2.pdf", filePath: "uploads/x/none.pdf", spaceId: created.id, parseStatus: "pending", summary: "kept", contentHash: "l2-1" },
+  });
+  await indexDocument(v1Lease.id, "Lease2.pdf", lease.replace("Kabir Shah", "Meera Rao"));
+  await storeSuggestions(v1Lease.id, chunkMarkdown(lease.replace("Kabir Shah", "Meera Rao")), {
+    parties: [{ name: "Meera Rao", role: "other", organisation: "", page: 1, quote: "Meera Rao (Licensee)" }],
+    dates: [],
+  });
+  const meera = await p.party.findFirstOrThrow({ where: { spaceId: created.id, name: "Meera Rao" } });
+  const v2Lease = await p.document.create({
+    data: {
+      name: "Lease2.pdf", filePath: "uploads/x/none.pdf", spaceId: created.id, parseStatus: "pending", summary: "kept",
+      versionGroupId: v1Lease.versionGroupId, version: 2, contentHash: "l2-2",
+    },
+  });
+  await indexDocument(v2Lease.id, "Lease2.pdf", lease);
+  check((await p.party.findUnique({ where: { id: meera.id } })) === null, "activating a new version drops the old version's suggestions");
+
+  await p.user.delete({ where: { id: intruder.id } });
 } finally {
   await p.user.delete({ where: { id: user.id } }); // cascades to space, documents, chunks, messages
   await p.$disconnect();

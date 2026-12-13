@@ -124,4 +124,57 @@ export const Icons = {
       <circle cx="18" cy="12" r="1.6" />
     </Icon>
   ),
+  Bell: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9z" />
+      <path d="M10 20a2.2 2.2 0 0 0 4 0" />
+    </Icon>
+  ),
+  Check: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </Icon>
+  ),
+  Calendar: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
+      <path d="M3.5 10h17M8 3v4M16 3v4" />
+    </Icon>
+  ),
+  Users: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+      <path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8" />
+    </Icon>
+  ),
+  Briefcase: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <rect x="3" y="7" width="18" height="13" rx="2.5" />
+      <path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 12.5h18" />
+    </Icon>
+  ),
+  Scale: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M12 4v16M7 20h10M5 7h14M12 4l-1 3M12 4l1 3" />
+      <path d="M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z" />
+    </Icon>
+  ),
+  Grip: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M5 9h14M5 15h14" />
+    </Icon>
+  ),
+  Pencil: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M4 20h4L19 9l-4-4L4 16z" />
+      <path d="M13.5 6.5l4 4" />
+    </Icon>
+  ),
+  Settings: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+    </Icon>
+  ),
 };

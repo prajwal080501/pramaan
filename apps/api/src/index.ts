@@ -3,6 +3,8 @@ import cookieParser from "cookie-parser";
 import multer from "multer";
 import { authRouter } from "./routes/auth.js";
 import { spacesRouter } from "./routes/spaces.js";
+import { upcomingRouter } from "./routes/upcoming.js";
+import { startReminderScheduler } from "./lib/reminders.js";
 import { retryPendingDocuments } from "./ingest/pipeline.js";
 
 const app = express();
@@ -16,6 +18,7 @@ app.get("/api/health", (_req, res) => {
 });
 app.use("/api/auth", authRouter);
 app.use("/api/spaces", spacesRouter);
+app.use("/api/reminders", upcomingRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found" });
@@ -37,4 +40,5 @@ app.listen(PORT, () => {
   retryPendingDocuments().catch((err) =>
     console.error("Failed to retry pending documents:", err)
   );
+  startReminderScheduler();
 });

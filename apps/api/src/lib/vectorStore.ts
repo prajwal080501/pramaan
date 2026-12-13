@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
+import { dropSupersededSuggestions } from "./suggestions.js";
 
 /**
  * Chunk storage and search in Postgres (pgvector + full-text search).
@@ -100,6 +101,7 @@ export async function activateVersion(documentId: string, chunks: ChunkInsert[])
         const ids = older.map((o) => o.id);
         await tx.chunk.deleteMany({ where: { documentId: { in: ids } } });
         await tx.document.updateMany({ where: { id: { in: ids } }, data: { supersededAt: new Date() } });
+        await dropSupersededSuggestions(tx, ids);
       }
 
       return { activated: true, supersededVersions: older.map((o) => o.version) };

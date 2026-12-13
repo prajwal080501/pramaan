@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { embedTexts } from "../lib/embeddings.js";
 import { activateVersion } from "../lib/vectorStore.js";
 import { generateInsights } from "../lib/insights.js";
+import { storeSuggestions } from "../lib/suggestions.js";
 import { chunkMarkdown, parsePdf, tableFacts, type RawChunk } from "../parser/index.js";
 
 /**
@@ -57,8 +58,8 @@ export async function indexDocument(documentId: string, docName: string, markdow
           return null;
         }),
   ]);
-  if (insights) {
-    await prisma.document.update({ where: { id: documentId }, data: insights });
+  if (insights?.insights) {
+    await prisma.document.update({ where: { id: documentId }, data: insights.insights });
   }
 
   // The new chunks appear and older versions' chunks disappear in one transaction (see vectorStore.ts).
@@ -72,6 +73,17 @@ export async function indexDocument(documentId: string, docName: string, markdow
       embedding: embeddings[i],
     }))
   );
+
+  // Parties and dates go to the matter as suggestions, only for the version now in use.
+  if (insights && result.activated) {
+    const stored = await storeSuggestions(documentId, chunks, insights).catch((err) => {
+      console.warn(`Storing suggestions failed for ${docName}:`, err instanceof Error ? err.message : err);
+      return null;
+    });
+    if (stored && (stored.parties || stored.dates)) {
+      console.log(`Suggested ${stored.parties} part(ies) and ${stored.dates} date(s) from ${docName}`);
+    }
+  }
 
   const kvCount = chunks.reduce((n, c) => n + c.metadata.kv.length, 0);
   console.log(

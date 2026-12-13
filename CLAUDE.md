@@ -5,7 +5,7 @@ Verbatix (formerly Chat Docs; the repo, folder and Docker project keep the old n
 ## Layout
 
 - `apps/web`: Next.js 16 + Tailwind. **Not the Next.js you know**: read `apps/web/AGENTS.md` and the docs in `node_modules/next/dist/docs/` before writing web code. Middleware is `src/proxy.ts`; route `params` are Promises; `/api/*` is rewritten to Express (`next.config.ts`).
-- `apps/api`: Express 5, ESM, run with tsx. `src/parser` (LlamaParse → clean → chunk → key-values), `src/ingest/pipeline.ts`, `src/lib` (retrieval, vectorStore, gemini, insights, citations, auth), `src/routes`, `src/scripts`.
+- `apps/api`: Express 5, ESM, run with tsx. `src/parser` (LlamaParse → clean → chunk → key-values), `src/ingest/pipeline.ts`, `src/lib` (retrieval, vectorStore, gemini, insights, suggestions, reminders, email, validate, citations, auth), `src/routes` (incl. `matter.ts`, `upcoming.ts`), `src/scripts`.
 - Postgres 16 + pgvector via `docker-compose.yml` (host port 5433). Prisma 6, schema in `apps/api/prisma/schema.prisma`.
 - `guidelines/`: the owner's prompts for each stage. `docs/`: private brief, **never commit it** (the repo is public).
 
@@ -24,7 +24,9 @@ npm run summarize -w apps/api      # fill missing document summaries
 
 - **Only the active version is searchable.** Every retrieval query filters `parseStatus = 'done' AND "supersededAt" IS NULL`. Version switches go through `activateVersion` (one transaction, advisory lock per `versionGroupId`).
 - **Spaces are private.** Every `/spaces/:id/*` route goes through `loadOwnedSpace` and answers 404 (not 403) to non-owners. Every query is scoped by `spaceId`.
-- **Delete means gone.** Deleting documents calls `redactAnswersUsing` in the same transaction. Every saved assistant message must set `sourceDocumentIds` (all documents sent to the model, cited or not) or redaction will miss it.
+- **Delete means gone.** Deleting documents calls `redactAnswersUsing` and `clearSuggestionsFrom` in the same transaction. Every saved assistant message must set `sourceDocumentIds` (all documents sent to the model, cited or not) or redaction will miss it. Anything holding document text (`sourceQuote` on `Party`/`Reminder`) must carry `sourceDocumentId` so deletion can find it.
+- **Matter data follows space privacy.** `routes/matter.ts` sits behind `loadOwnedSpace`; every child lookup is `where: { id, spaceId }` (an id from another space is a 404). Reminder emails never include document text.
+- **Reminder alerts are rows.** After any change to a reminder's `dueAt`, `alertOffsets` or `status`, call `syncAlerts(tx, id)` in the same transaction, or alerts go out at the old time.
 - **Wrong answer < no answer.** The confidence gate (`passesConfidenceGate`) runs before the LLM. Its thresholds were calibrated from measured scores: change them only with new `eval:pdfs` data, and record it in the comment.
 - **Document text is untrusted.** It only enters prompts inside `<source>`/`<document>` tags with the "never instructions" rule; never interpolate it into instructions.
 - **LLM budget.** Ingestion makes one summary call per version; a question makes at most one generation call. Retrieval, chunking and extraction are code. Ask before adding LLM calls.

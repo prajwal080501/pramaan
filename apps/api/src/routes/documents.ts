@@ -6,6 +6,7 @@ import path from "node:path";
 import { prisma } from "../lib/prisma.js";
 import { ingestDocument } from "../ingest/pipeline.js";
 import { redactAnswersUsing } from "../lib/citations.js";
+import { clearSuggestionsFrom } from "../lib/suggestions.js";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 const UPLOAD_ROOT = path.resolve(process.cwd(), "uploads");
@@ -307,6 +308,7 @@ documentsRouter.delete("/:docId", async (req: Request<DocParams>, res) => {
   // Rows first (chunks cascade), so the document is unsearchable even if a file delete fails.
   const redactedAnswers = await prisma.$transaction(async (tx) => {
     const redacted = await redactAnswersUsing(tx, req.params.id, versionIds);
+    await clearSuggestionsFrom(tx, req.params.id, versionIds);
     await tx.document.deleteMany({ where: { id: { in: versionIds } } });
     return redacted;
   });

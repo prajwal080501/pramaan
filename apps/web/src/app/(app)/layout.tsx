@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ConfirmProvider, Icons, button } from "@/components/ui";
+import { RemindersBell, SettingsSheet, type Me } from "@/components/Toolbar";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const [user, setUser] = useState<{ email: string; name: string | null } | null>(null);
+  const [user, setUser] = useState<Me | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
     fetch("/api/auth/me")
@@ -34,13 +36,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               Verbatix
             </Link>
             <div className="flex items-center gap-1">
+              {user && <RemindersBell />}
               {user && (
-                <div className="flex items-center gap-2 pr-1 animate-fade-in" title={user.email}>
+                <button
+                  onClick={() => setShowSettings(true)}
+                  className="flex items-center gap-2 rounded-full py-0.5 pl-0.5 pr-2 animate-fade-in transition-colors hover:bg-black/[0.04]"
+                  title="Settings"
+                >
                   <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-[#a1a1a6] to-[#86868b] text-[13px] font-semibold text-white">
                     {display.charAt(0).toUpperCase()}
                   </span>
                   <span className="hidden text-[13px] text-label-2 sm:inline">{display}</span>
-                </div>
+                </button>
               )}
               <button onClick={handleLogout} className={button("ghost", "sm")} title="Log out">
                 <Icons.Logout className="h-4 w-4" />
@@ -50,6 +57,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         </nav>
         <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">{children}</main>
+        {showSettings && user && (
+          <SettingsSheet
+            me={user}
+            onClose={() => setShowSettings(false)}
+            onSaved={(me) => {
+              setUser(me);
+              setShowSettings(false);
+            }}
+          />
+        )}
       </div>
     </ConfirmProvider>
   );

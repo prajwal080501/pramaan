@@ -1,0 +1,183 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { FormError, GroupedSection, Icons, Modal, ModalHeader, SheetFooter, Spinner, Toggle, btnPrimary, btnSecondary, rowInputClass } from "./ui";
+import { KIND_LABEL, api, formatDue, isOverdue, type UpcomingReminder } from "@/lib/matter";
+
+export interface Me {
+  email: string;
+  name: string | null;
+  timezone: string;
+  emailReminders: boolean;
+}
+
+/* ---------- Bell: overdue badge + popover of what is coming up ---------- */
+
+export function RemindersBell() {
+  const pathname = usePathname();
+  const [data, setData] = useState<{ reminders: UpcomingReminder[]; overdue: number } | null>(null);
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  // Refresh on navigation and every minute, so the badge follows the clock and edits.
+  useEffect(() => {
+    let ignore = false;
+    const load = () =>
+      api<{ reminders: UpcomingReminder[]; overdue: number }>("/reminders/upcoming?days=14")
+        .then((d) => !ignore && setData(d))
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 60_000);
+    return () => {
+      ignore = true;
+      clearInterval(t);
+    };
+  }, [pathname, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => root.current && !root.current.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const overdue = data?.overdue ?? 0;
+  const list = data?.reminders ?? [];
+
+  return (
+    <div ref={root} className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-label={overdue ? `Reminders, ${overdue} overdue` : "Reminders"}
+        title="Reminders"
+        className="relative flex h-8 w-8 items-center justify-center rounded-full text-label-2 transition-colors hover:bg-black/[0.05] hover:text-label"
+      >
+        <Icons.Bell className="h-[19px] w-[19px]" />
+        {overdue > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#ff3b30] px-1 text-[10px] font-semibold text-white ring-2 ring-white">
+            {overdue > 9 ? "9+" : overdue}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="absolute right-0 top-10 z-50 w-[min(22rem,calc(100vw-2rem))] origin-top-right animate-alert-in overflow-hidden rounded-[14px] bg-white/95 shadow-[0_12px_40px_rgb(0_0_0/0.16),0_0_0_0.5px_rgb(0_0_0/0.08)] backdrop-blur-xl">
+          <div className="border-b border-separator px-4 py-3">
+            <p className="text-[15px] font-semibold text-label">Reminders</p>
+            <p className="text-[12px] text-label-2">Overdue and the next 14 days</p>
+          </div>
+          <div className="max-h-[22rem] overflow-y-auto [&>*+*]:border-t [&>*+*]:border-separator">
+            {list.length === 0 ? (
+              <p className="px-4 py-6 text-center text-[13px] text-label-2">Nothing due. Add reminders from a space&apos;s Reminders tab.</p>
+            ) : (
+              list.map((r) => {
+                const late = isOverdue(r);
+                return (
+                  <Link
+                    key={r.id}
+                    href={`/space/${r.space.id}?tab=reminders`}
+                    onClick={() => setOpen(false)}
+                    className="block px-4 py-2.5 transition-colors hover:bg-black/[0.03]"
+                  >
+                    <p className="truncate text-[14px] text-label">{r.title}</p>
+                    <p className="truncate text-[12px] text-label-2">
+                      <span className={late ? "font-medium text-sys-red" : ""}>
+                        {late ? "Overdue · " : ""}
+                        {formatDue(r.dueAt, r.allDay)}
+                      </span>{" "}
+                      · {KIND_LABEL[r.kind]} · {r.space.name}
+                    </p>
+                  </Link>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Settings sheet: time zone and email reminders ---------- */
+
+/** Aliases (Asia/Calcutta and Asia/Kolkata) resolve to one name. */
+function canonical(zone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone;
+  } catch {
+    return zone;
+  }
+}
+
+function zones(current: string): string[] {
+  const all = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  return all.includes(current) ? all : [current, ...all];
+}
+
+export function SettingsSheet({ me, onClose, onSaved }: { me: Me; onClose: () => void; onSaved: (me: Me) => void }) {
+  const [timezone, setTimezone] = useState(me.timezone);
+  const [emailReminders, setEmailReminders] = useState(me.emailReminders);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [browserZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      onSaved(await api<Me>("/auth/me", { method: "PATCH", body: { timezone, emailReminders } }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal onClose={onClose} className="max-w-md">
+      <ModalHeader title="Settings" subtitle={me.email} onClose={onClose} />
+      <form onSubmit={save}>
+        <div className="bg-grouped px-4 py-4">
+          <FormError message={error} />
+          <GroupedSection title="Reminders" footer={`Emails go to ${me.email}. They contain the reminder and matter name, never document text.`}>
+            <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-1.5">
+              <span className="text-[15px] text-label">Email reminders</span>
+              <Toggle checked={emailReminders} onChange={setEmailReminders} label="Email reminders" />
+            </div>
+            <label className="flex min-h-11 items-center gap-4 px-4 py-1.5">
+              <span className="w-24 shrink-0 text-[15px] text-label">Time zone</span>
+              <select value={timezone} onChange={(e) => setTimezone(e.target.value)} className={`${rowInputClass} cursor-pointer appearance-none text-brand-600 [text-align-last:right]`}>
+                {zones(me.timezone).map((z) => (
+                  <option key={z} value={z}>
+                    {z.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </GroupedSection>
+          {browserZone && canonical(browserZone) !== canonical(timezone) && (
+            <button type="button" onClick={() => setTimezone(browserZone)} className="mt-2 px-4 text-[13px] text-brand-600 hover:text-brand-800">
+              Use this device&apos;s time zone ({browserZone.replaceAll("_", " ")})
+            </button>
+          )}
+        </div>
+        <SheetFooter>
+          <button type="button" onClick={onClose} className={btnSecondary}>
+            Cancel
+          </button>
+          <button type="submit" disabled={saving} className={btnPrimary}>
+            {saving && <Spinner />}
+            Save
+          </button>
+        </SheetFooter>
+      </form>
+    </Modal>
+  );
+}

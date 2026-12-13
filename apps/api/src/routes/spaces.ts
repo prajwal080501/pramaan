@@ -5,6 +5,8 @@ import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 import { documentsRouter } from "./documents.js";
 import { chatRouter } from "./chat.js";
+import { matterRouter, partiesRouter, remindersRouter, tasksRouter } from "./matter.js";
+import { str } from "../lib/validate.js";
 
 export const spacesRouter = Router();
 spacesRouter.use(requireAuth);
@@ -26,22 +28,48 @@ spacesRouter.get("/", async (req, res) => {
   const docsPerSpace = new Map<string, number>();
   for (const g of groups) docsPerSpace.set(g.spaceId, (docsPerSpace.get(g.spaceId) ?? 0) + 1);
 
+  // Per matter: its next open reminder and how many are overdue.
+  const now = new Date();
+  const spaceIds = spaces.map((s) => s.id);
+  const [next, overdue] = spaceIds.length
+    ? await Promise.all([
+        prisma.reminder.findMany({
+          where: { spaceId: { in: spaceIds }, status: "open", dueAt: { gte: now } },
+          orderBy: { dueAt: "asc" },
+          distinct: ["spaceId"],
+          select: { id: true, spaceId: true, title: true, kind: true, dueAt: true, allDay: true },
+        }),
+        prisma.reminder.groupBy({
+          by: ["spaceId"],
+          where: { spaceId: { in: spaceIds }, status: "open", dueAt: { lt: now } },
+          _count: true,
+        }),
+      ])
+    : [[], []];
+  const nextBySpace = new Map(next.map((r) => [r.spaceId, r]));
+  const overdueBySpace = new Map(overdue.map((g) => [g.spaceId, g._count]));
+
   res.json(
     spaces.map((s) => ({
       ...s,
       _count: { documents: docsPerSpace.get(s.id) ?? 0, messages: s._count.messages },
+      nextReminder: nextBySpace.get(s.id) ?? null,
+      overdueReminders: overdueBySpace.get(s.id) ?? 0,
     }))
   );
 });
 
 spacesRouter.post("/", async (req, res) => {
-  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const body = req.body ?? {};
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 120) : "";
   if (!name) {
     res.status(400).json({ error: "Name is required" });
     return;
   }
+  const matterNumber = typeof body.matterNumber === "string" ? str(body, "matterNumber", { max: 60 }) : null;
+  const clientName = typeof body.clientName === "string" ? str(body, "clientName", { max: 160 }) : null;
   const space = await prisma.space.create({
-    data: { name, userId: req.session!.userId },
+    data: { name, matterNumber, clientName, openedAt: new Date(), userId: req.session!.userId },
   });
   res.status(201).json(space);
 });
@@ -70,3 +98,7 @@ spacesRouter.delete("/:id", loadOwnedSpace, async (req: Request<{ id: string }>,
 
 spacesRouter.use("/:id/documents", loadOwnedSpace, documentsRouter);
 spacesRouter.use("/:id/chat", loadOwnedSpace, chatRouter);
+spacesRouter.use("/:id/matter", loadOwnedSpace, matterRouter);
+spacesRouter.use("/:id/parties", loadOwnedSpace, partiesRouter);
+spacesRouter.use("/:id/reminders", loadOwnedSpace, remindersRouter);
+spacesRouter.use("/:id/tasks", loadOwnedSpace, tasksRouter);

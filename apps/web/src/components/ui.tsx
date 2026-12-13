@@ -211,6 +211,8 @@ const BUTTON_TONE = {
   secondary: "bg-fill text-brand-600 hover:bg-[#dedee3]",
   /** Plain tinted text, like a toolbar or navigation bar item. */
   ghost: "text-brand-600 hover:bg-black/[0.04]",
+  /** Red text: delete actions inside sheets. */
+  destructive: "text-sys-red hover:bg-sys-red-bg",
 };
 
 const BUTTON_SIZE = {
@@ -242,3 +244,158 @@ export const inputClass =
 export const panelClass =
   "flex h-full flex-col overflow-hidden rounded-[14px] bg-white shadow-[0_0_0_0.5px_rgb(0_0_0/0.06),0_1px_3px_rgb(0_0_0/0.04)]";
 
+
+/* ---------- Segmented control (UISegmentedControl / NSSegmentedControl) ---------- */
+
+export function SegmentedControl<T extends string>({
+  value,
+  options,
+  onChange,
+  className = "",
+  label,
+}: {
+  value: T;
+  options: { value: T; label: ReactNode }[];
+  onChange: (value: T) => void;
+  className?: string;
+  label: string;
+}) {
+  return (
+    <div role="tablist" aria-label={label} className={`inline-flex rounded-[9px] bg-[#e3e3e8] p-0.5 ${className}`}>
+      {options.map((o) => {
+        const selected = o.value === value;
+        return (
+          <button
+            key={o.value}
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onChange(o.value)}
+            className={`flex h-7 min-w-20 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[7px] px-3 text-[13px] font-medium transition-[background-color,box-shadow,color] duration-200 ${
+              selected
+                ? "bg-white text-label shadow-[0_1px_3px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.04)]"
+                : "text-label hover:bg-black/[0.03]"
+            }`}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------- Inset grouped section, as in iOS Settings ---------- */
+
+export function GroupedSection({
+  title,
+  action,
+  footer,
+  children,
+  className = "",
+}: {
+  title?: ReactNode;
+  action?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={className}>
+      {(title || action) && (
+        <div className="mb-1.5 flex min-h-6 items-end justify-between gap-3 px-4">
+          {title && <h3 className="text-[13px] uppercase tracking-wide text-label-2">{title}</h3>}
+          {action}
+        </div>
+      )}
+      <div className="overflow-hidden rounded-[12px] bg-white shadow-[0_0_0_0.5px_rgb(0_0_0/0.06),0_1px_2px_rgb(0_0_0/0.03)] [&>*+*]:border-t [&>*+*]:border-separator">
+        {children}
+      </div>
+      {footer && <p className="mt-1.5 px-4 text-[13px] leading-snug text-label-2">{footer}</p>}
+    </section>
+  );
+}
+
+/** A label/value row inside a GroupedSection. */
+export function InfoRow({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex min-h-11 items-baseline gap-4 px-4 py-2.5">
+      <span className="w-32 shrink-0 text-[15px] text-label">{label}</span>
+      <span className="min-w-0 flex-1 break-words text-right text-[15px] text-label-2">{children}</span>
+    </div>
+  );
+}
+
+/** An editable row: label on the left, borderless input filling the rest. */
+export const rowInputClass =
+  "min-w-0 flex-1 bg-transparent text-right text-[15px] text-label placeholder:text-label-3 focus:outline-none";
+
+export function EmptyRow({ children }: { children: ReactNode }) {
+  return <div className="px-4 py-3 text-[15px] text-label-3">{children}</div>;
+}
+
+/* ---------- Switch (UISwitch) ---------- */
+
+export function Toggle({
+  checked,
+  onChange,
+  label,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors duration-200 disabled:opacity-40 ${
+        checked ? "bg-[#34c759]" : "bg-[#e3e3e8]"
+      }`}
+    >
+      <span
+        className={`absolute left-0.5 top-0.5 h-[27px] w-[27px] rounded-full bg-white shadow-[0_3px_8px_rgb(0_0_0/0.15),0_1px_1px_rgb(0_0_0/0.16)] transition-transform duration-300 ease-spring ${
+          checked ? "translate-x-5" : ""
+        }`}
+      />
+    </button>
+  );
+}
+
+/* ---------- Round checkbox (Reminders app) ---------- */
+
+export function Checkbox({ checked, onChange, label }: { checked: boolean; onChange: (checked: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full transition-[background-color,box-shadow,transform] duration-200 active:scale-90 ${
+        checked ? "bg-brand-600 text-white" : "shadow-[inset_0_0_0_1.5px_#c7c7cc] hover:shadow-[inset_0_0_0_1.5px_#8e8e93]"
+      }`}
+    >
+      {checked && <Icons.Check className="h-3.5 w-3.5 animate-alert-in" strokeWidth={3} />}
+    </button>
+  );
+}
+
+/* ---------- Sheet form helpers ---------- */
+
+export function SheetFooter({ children }: { children: ReactNode }) {
+  return <div className="flex justify-end gap-2 border-t border-separator bg-white px-5 py-3.5">{children}</div>;
+}
+
+export function FormError({ message }: { message: string }) {
+  return message ? (
+    <div className="mb-3 animate-slide-up rounded-[10px] bg-sys-red-bg px-3.5 py-2.5 text-[13px] text-sys-red" role="alert">
+      {message}
+    </div>
+  ) : null;
+}

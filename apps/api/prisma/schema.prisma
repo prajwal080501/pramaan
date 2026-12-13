@@ -13,17 +13,112 @@ model User {
   passwordHash String
   name         String?
   createdAt    DateTime @default(now())
+  /// IANA zone, used to show reminder times in emails and to place all-day reminders.
+  timezone       String  @default("Asia/Kolkata")
+  emailReminders Boolean @default(true)
   spaces       Space[]
 }
 
+/// A space is a legal matter: documents + chat, plus the matter's details, parties,
+/// reminders and tasks.
 model Space {
   id        String        @id @default(cuid())
   name      String
   userId    String
   createdAt DateTime      @default(now())
+  matterNumber String?
+  clientName   String?
+  practiceArea String?
+  status       String    @default("open") // open | on_hold | closed
+  openedAt     DateTime?
+  description  String?   @db.Text
+  court        String?
+  caseNumber   String?
+  judge        String?
   user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   documents Document[]
   messages  ChatMessage[]
+  parties   Party[]
+  reminders Reminder[]
+  tasks     Task[]
+}
+
+/// Someone involved in a matter. Rows with status "suggested" were found in a document at
+/// ingestion and are not shown as parties until the user confirms them. The source fields
+/// hold document text, so deleting the document clears them (see routes/documents.ts).
+model Party {
+  id               String   @id @default(cuid())
+  spaceId          String
+  role             String // client | opposing_party | opposing_counsel | our_counsel | witness | expert | other
+  name             String
+  organisation     String?
+  email            String?
+  phone            String?
+  address          String?
+  notes            String?  @db.Text
+  status           String   @default("active") // active | suggested | dismissed
+  sourceDocumentId String?
+  sourcePage       Int?
+  sourceQuote      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  space            Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId, status])
+  @@index([sourceDocumentId])
+}
+
+/// A dated deadline, hearing or follow-up. Alerts (email) are materialised in ReminderAlert.
+model Reminder {
+  id               String          @id @default(cuid())
+  spaceId          String
+  title            String
+  notes            String?         @db.Text
+  kind             String          @default("deadline") // deadline | hearing | followup | other
+  dueAt            DateTime
+  allDay           Boolean         @default(false)
+  /// Minutes before dueAt to send an alert; 0 = at the due time.
+  alertOffsets     Int[]           @default([1440, 0])
+  status           String          @default("open") // open | done | suggested | dismissed
+  completedAt      DateTime?
+  sourceDocumentId String?
+  sourcePage       Int?
+  sourceQuote      String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  space            Space           @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  alerts           ReminderAlert[]
+
+  @@index([spaceId, status, dueAt])
+  @@index([sourceDocumentId])
+}
+
+/// One pending or sent email alert. Rebuilt by syncAlerts() when a reminder changes; the
+/// scheduler claims due rows with FOR UPDATE SKIP LOCKED so each is sent once.
+model ReminderAlert {
+  id         String    @id @default(cuid())
+  reminderId String
+  sendAt     DateTime
+  sentAt     DateTime?
+  attempts   Int       @default(0)
+  lastError  String?
+  reminder   Reminder  @relation(fields: [reminderId], references: [id], onDelete: Cascade)
+
+  @@unique([reminderId, sendAt])
+  @@index([sentAt, sendAt])
+}
+
+model Task {
+  id        String    @id @default(cuid())
+  spaceId   String
+  title     String
+  done      Boolean   @default(false)
+  doneAt    DateTime?
+  position  Int       @default(0)
+  createdAt DateTime  @default(now())
+  space     Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId, position])
 }
 
 model Document {
