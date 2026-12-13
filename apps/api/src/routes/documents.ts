@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { Router, type Request } from "express";
 import multer from "multer";
 import path from "node:path";
-import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
+import { issueSignedToken } from "@vercel/blob";
+import { handleUpload, handleUploadPresigned, type HandleUploadBody, type HandleUploadPresignedBody } from "@vercel/blob/client";
 import { prisma } from "../lib/prisma.js";
-import { deleteFiles, newKey, putFile, readFile, spacePrefix, usesBlob } from "../lib/storage.js";
+import { blobAuth, deleteFiles, newKey, putFile, readFile, spacePrefix, usesBlob } from "../lib/storage.js";
 import { runInBackground } from "../lib/background.js";
 import { ingestDocument } from "../ingest/pipeline.js";
 import { redactAnswersUsing } from "../lib/citations.js";
@@ -98,20 +99,52 @@ documentsRouter.get("/", async (req: Request<{ id: string }>, res) => {
  * avoids the 4.5 MB request limit of serverless functions. This route only signs a token for one
  * PDF under this matter's folder; the client then registers it with POST / { blobPath, name }.
  */
+/**
+ * Lets the browser upload a PDF straight to private Blob storage, into this matter's folder only.
+ *   - "token" auth: a client token signed with BLOB_READ_WRITE_TOKEN (upload()).
+ *   - "oidc" auth (store connected to the project, no token): a presigned PUT URL (uploadPresigned()).
+ * The browser then registers the file with POST / { blobPath }; no completion callback is used.
+ */
 documentsRouter.post("/upload-token", async (req: Request<{ id: string }>, res) => {
-  const body = req.body as HandleUploadBody | undefined;
-  if (!usesBlob() || body?.type !== "blob.generate-client-token") {
+  const auth = blobAuth();
+  const body = req.body as (HandleUploadBody | HandleUploadPresignedBody) | undefined;
+  const expected = auth === "oidc" ? "blob.generate-presigned-url" : "blob.generate-client-token";
+  if (!auth || body?.type !== expected) {
     res.status(400).json({ error: "Client uploads are not enabled" });
     return;
   }
   const prefix = spacePrefix(req.params.id);
+  const checkPath = (pathname: string) => {
+    if (!pathname.startsWith(prefix) || pathname.includes("..")) throw new Error("Invalid upload path");
+  };
+  const limits = { allowedContentTypes: ["application/pdf"], maximumSizeInBytes: MAX_UPLOAD_BYTES };
   try {
+    if (auth === "oidc") {
+      const result = await handleUploadPresigned({
+        body: body as HandleUploadPresignedBody,
+        request: req,
+        // Only used to verify completion callbacks, which this route never accepts (type check above).
+        webhookPublicKey: process.env.BLOB_WEBHOOK_PUBLIC_KEY || "unused",
+        getSignedToken: async (pathname) => {
+          checkPath(pathname);
+          const token = await issueSignedToken({
+            pathname,
+            operations: ["put"],
+            validUntil: Date.now() + 10 * 60 * 1000,
+            ...limits,
+          });
+          return { token, urlOptions: { ...limits, addRandomSuffix: true } };
+        },
+      });
+      res.json(result);
+      return;
+    }
     const result = await handleUpload({
-      body,
+      body: body as HandleUploadBody,
       request: req,
       onBeforeGenerateToken: async (pathname) => {
-        if (!pathname.startsWith(prefix) || pathname.includes("..")) throw new Error("Invalid upload path");
-        return { allowedContentTypes: ["application/pdf"], maximumSizeInBytes: MAX_UPLOAD_BYTES, addRandomSuffix: true };
+        checkPath(pathname);
+        return { ...limits, addRandomSuffix: true };
       },
     });
     res.json(result);

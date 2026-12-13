@@ -5,20 +5,23 @@
  * local and Docker) the file is posted to the API as before.
  */
 
-let mode: Promise<"blob" | "direct"> | null = null;
+type Mode = "blob" | "blob-presigned" | "direct";
+let mode: Promise<Mode> | null = null;
 function uploadMode() {
   mode ??= fetch("/api/auth/providers")
     .then((r) => r.json())
-    .then((d: { uploads?: string }) => (d.uploads === "blob" ? ("blob" as const) : ("direct" as const)))
+    .then((d: { uploads?: string }) => (d.uploads === "blob" || d.uploads === "blob-presigned" ? d.uploads : "direct") as Mode)
     .catch(() => "direct" as const);
   return mode;
 }
 
 export async function postDocument(spaceId: string, file: File, replacesId?: string): Promise<Response> {
-  if ((await uploadMode()) === "blob") {
-    const { upload } = await import("@vercel/blob/client");
+  const m = await uploadMode();
+  if (m !== "direct") {
+    const { upload, uploadPresigned } = await import("@vercel/blob/client");
     const safe = file.name.replace(/[^\w.\- ]/g, "_");
-    const blob = await upload(`spaces/${spaceId}/${safe}`, file, {
+    // "blob-presigned": the store is connected to the API project without a read-write token.
+    const blob = await (m === "blob-presigned" ? uploadPresigned : upload)(`spaces/${spaceId}/${safe}`, file, {
       access: "private",
       contentType: "application/pdf",
       handleUploadUrl: `/api/spaces/${spaceId}/documents/upload-token`,
