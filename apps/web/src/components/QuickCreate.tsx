@@ -207,19 +207,26 @@ export function NewMenu() {
   );
 }
 
-/** Spaces · Clients switcher for the toolbar. */
+/** Diary · Spaces · Clients · Billing switcher for the toolbar. */
 export function SectionSwitcher() {
   const pathname = usePathname();
   const { can } = useMe();
-  const section = pathname.startsWith("/clients") ? "clients" : pathname.startsWith("/billing") ? "billing" : "spaces";
+  const section = pathname.startsWith("/diary")
+    ? "diary"
+    : pathname.startsWith("/clients")
+      ? "clients"
+      : pathname.startsWith("/billing")
+        ? "billing"
+        : "spaces";
   const tab = (active: boolean) =>
-    `rounded-[7px] px-3 py-1 text-[13px] font-medium transition-colors ${
+    `rounded-[7px] px-2 py-1 text-[13px] font-medium transition-colors sm:px-3 ${
       active ? "bg-white text-label shadow-[0_1px_2px_rgb(0_0_0/0.1),0_0_0_0.5px_rgb(0_0_0/0.04)]" : "text-label-2 hover:text-label"
     }`;
   return (
     <nav aria-label="Sections" className="flex rounded-[9px] bg-fill p-0.5">
       {(
         [
+          ["diary", "/diary", "Diary"],
           ["spaces", "/dashboard", "Spaces"],
           ["clients", "/clients", "Clients"],
           ["billing", "/billing", "Billing"],

@@ -17,11 +17,16 @@ model User {
   /// IANA zone, used to show reminder times in emails and to place all-day reminders.
   timezone        String           @default("Asia/Kolkata")
   emailReminders  Boolean          @default(true)
+  /// Opt-in 7:00 AM email with the day's diary (hearings, deadlines). Sent once per day.
+  morningBrief    Boolean          @default(false)
+  /// YYYY-MM-DD (user's zone) of the last morning brief sent.
+  lastBriefOn     String?
   /// The firm the user is working in (they may belong to several). Checked against Membership
   /// on every request, so it is only a preference.
   lastFirmId      String?
   memberships     Membership[]
   identities      AuthIdentity[]
+  diaryNotes      DiaryNote[]
   spaces          Space[]
   spaceMembers    SpaceMember[]
   clients         Client[]
@@ -60,6 +65,7 @@ model Firm {
   invoiceCounters InvoiceCounter[]
   invoices        Invoice[]
   payments        Payment[]
+  diaryNotes      DiaryNote[]
 }
 
 /// A user's role in a firm. Read on every request (never trusted from the token), so a removed
@@ -158,6 +164,7 @@ model Space {
   timeEntries  TimeEntry[]
   expenses     Expense[]
   invoices     Invoice[]
+  diaryNotes   DiaryNote[]
 
   @@index([firmId])
   @@index([clientId])
@@ -212,6 +219,8 @@ model Reminder {
   alertOffsets     Int[]           @default([1440, 0])
   status           String          @default("open") // open | done | suggested | dismissed
   completedAt      DateTime?
+  /// For a hearing marked done from the diary: adjourned | heard | reserved | disposed | not_reached
+  outcome          String?
   /// Alerts are emailed to the assignee.
   assigneeId       String?
   sourceDocumentId String?
@@ -222,6 +231,7 @@ model Reminder {
   space            Space           @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   assignee         User?           @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
   alerts           ReminderAlert[]
+  diaryNotes       DiaryNote[]
 
   @@index([spaceId, status, dueAt])
   @@index([assigneeId])
@@ -544,4 +554,32 @@ model IdempotencyKey {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, key])
+}
+
+/**
+ * ---------------- Diary ----------------
+ */
+/// A note in the daily diary: free text for a day, optionally about a matter or a hearing.
+/// Notes without a matter are private to their author; matter notes follow the matter's access.
+/// Written by people, never copied from documents.
+model DiaryNote {
+  id         String    @id @default(cuid())
+  firmId     String
+  authorId   String?
+  /// The diary day (date only, stored at 00:00 UTC).
+  date       DateTime
+  spaceId    String?
+  reminderId String?
+  kind       String    @default("note") // note | outcome
+  text       String    @db.Text
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  firm       Firm      @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  author     User?     @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  space      Space?    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  reminder   Reminder? @relation(fields: [reminderId], references: [id], onDelete: SetNull)
+
+  @@index([firmId, date])
+  @@index([spaceId, date])
+  @@index([reminderId])
 }

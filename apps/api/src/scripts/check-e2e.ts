@@ -26,7 +26,10 @@ import { findFeesAndReceipts, storeFeeSuggestions } from "../lib/billing/fees.js
 import { financialYear } from "../lib/billing/fy.js";
 import { receivablesSummary } from "../lib/billing/insight.js";
 import { markReadyFollowUps } from "../lib/billing/followups.js";
-import { createFirmFor } from "../lib/access.js";
+import { createFirmFor, todayIn } from "../lib/access.js";
+import { parseCapture, addDays } from "../lib/diary/parse.js";
+import { runMorningBriefs } from "../lib/diary/brief.js";
+import { zonedTime } from "../lib/reminders.js";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import { signInWithGoogle, verifyGoogleIdToken } from "../lib/google.js";
 
@@ -837,6 +840,123 @@ try {
   await p.authIdentity.deleteMany({ where: { userId: user.id } });
   await dropUser(fresh.id);
   await p.user.delete({ where: { id: invited.id } });
+
+  // 15. Daily diary: quick-capture parsing, one-tap outcomes, notes, Mine/Firm, PDF, brief.
+  const M = [
+    { id: "a", name: "Mehta v. Rao", matterNumber: "VBX-12", caseNumber: "CS 123/2025", clientName: "Anil Mehta", parties: ["Suresh Rao"] },
+    { id: "b", name: "Sharma Builders arbitration", matterNumber: null, caseNumber: "ARB 4/2026", clientName: "Sharma Builders Pvt Ltd", parties: [] },
+  ];
+  const pc = (t: string) => parseCapture(t, "2026-12-13", M); // a Sunday
+  const c1 = pc("Mehta adjourned to 15 Jan for arguments");
+  const c2 = pc("Mehtaa next date 15/01/27 at 10.30");
+  const c3 = pc("CS 123/2025 stood over to 3rd February");
+  const c4 = pc("sharma not reached, next date in 2 weeks");
+  const c5 = pc("remind me to file reply next Monday at 4 pm");
+  const c6 = pc("Bought stationery");
+  const c7 = pc("Rao listed on Jan 20th, 2027 at 11");
+  check(
+    c1.intent === "adjournment" && c1.date === "2027-01-15" && c1.purpose === "arguments" && c1.matches[0]?.id === "a" &&
+      c2.date === "2027-01-15" && c2.time === "10:30" && c2.matches[0]?.id === "a" &&
+      c3.date === "2027-02-03" && c3.matches[0]?.id === "a" && c3.matches[0].score === 1 &&
+      c4.outcome === "not_reached" && c4.date === "2026-12-27" && c4.matches[0]?.id === "b" &&
+      c5.intent === "reminder" && c5.date === "2026-12-14" && c5.time === "16:00" &&
+      c6.intent === "note" && c6.matches.length === 0 &&
+      c7.date === "2027-01-20" && c7.time === "11:00" && pc("Kulkarni disposed").intent === "outcome",
+    "quick capture: Indian dates, relative dates, court-hours times, typos, case numbers, intents"
+  );
+
+  const tz = "Asia/Kolkata";
+  const today = todayIn(tz);
+  const next = addDays(today, 14);
+  const dSpace = await p.space.create({
+    data: { name: "Zephyrine v. Quorax", firmId: user.firmId, userId: user.id, caseNumber: "CS 77/2026", court: "Bombay High Court" },
+  });
+  const dApi = (path: string, method = "GET", body?: unknown, as = cookie) => tApi(`/diary${path}`, method, body, as);
+  const todays = await json(mApi("/reminders", "POST", { title: "Hearing", kind: "hearing", dueAt: zonedTime(today, 11, 0, tz).toISOString(), alertOffsets: [60] }, cookie, dSpace.id));
+  const dPreview = await json(dApi("/parse", "POST", { text: "Zephyrin adjourned to 15 Jan for arguments" }));
+  const board = await json(dApi(`?date=${today}`));
+  check(
+    dPreview.intent === "adjournment" && dPreview.matches[0]?.id === dSpace.id && dPreview.matches[0]?.hearing?.id === todays.id &&
+      board.courts.some((g: { court: string; hearings: { id: string }[] }) => g.court === "Bombay High Court" && g.hearings.some((x) => x.id === todays.id)),
+    "the diary shows today's hearing under its court, and a typed line finds the matter and that hearing"
+  );
+
+  const colleague = await join("lawyer");
+  const adjourned = await dApi(`/hearings/${todays.id}/outcome`, "POST", { outcome: "adjourned", nextDate: next, note: "for arguments" });
+  const adjournedBody = await adjourned.json();
+  const dAgain = await dApi(`/hearings/${todays.id}/outcome`, "POST", { outcome: "adjourned", nextDate: next });
+  const nextHearing = await p.reminder.findUniqueOrThrow({ where: { id: adjournedBody.next.id }, include: { alerts: true } });
+  const sbDiary = await json(mApi("/billing", "GET", undefined, cookie, dSpace.id));
+  const nextBoard = await json(dApi(`?date=${next}`));
+  const nextCard = nextBoard.courts[0]?.hearings[0];
+  check(
+    adjourned.status === 201 && adjournedBody.hearing.status === "done" && adjournedBody.hearing.outcome === "adjourned" &&
+      dAgain.status === 409 && nextHearing.kind === "hearing" && nextHearing.status === "open" &&
+      nextHearing.alertOffsets.join() === "60" && nextHearing.alerts.length === 1 && nextHearing.assigneeId === user.id &&
+      new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" }).format(nextHearing.dueAt) === "11:00" &&
+      (sbDiary.unbilled as { sourceId: string }[]).some((u) => u.sourceId === todays.id) &&
+      nextCard?.id === nextHearing.id && /Adjourned/.test(nextCard?.lastTime?.text ?? ""),
+    "adjourned in one tap: hearing done (ready to bill), next hearing at the same time with the same alerts, 'last time' on the next date"
+  );
+
+  const mine = await json(dApi(`?date=${next}&scope=mine`, "GET", undefined, colleague.cookie));
+  const firmWide = await json(dApi(`?date=${next}&scope=firm`, "GET", undefined, colleague.cookie));
+  check(mine.hearingCount === 0 && firmWide.hearingCount === 1, "Mine shows only hearings assigned to me; Firm shows everyone's");
+
+  const privateNote = await json(dApi("/notes", "POST", { date: today, text: "Call Anil about the fee" }));
+  const matterNote = await json(dApi("/notes", "POST", { date: today, text: "Bring original agreement", spaceId: dSpace.id }));
+  const theirNote = await json(dApi("/notes", "POST", { date: today, text: "Typed by the colleague", spaceId: dSpace.id }, colleague.cookie));
+  const colleagueDay = await json(dApi(`?date=${today}`, "GET", undefined, colleague.cookie));
+  const ids = (colleagueDay.notes as { id: string }[]).map((n) => n.id);
+  const editOthers = await dApi(`/notes/${matterNote.id}`, "PATCH", { text: "x" }, colleague.cookie);
+  const readPrivate = await dApi(`/notes/${privateNote.id}`, "PATCH", { text: "x" }, colleague.cookie);
+  const adminDeletes = await dApi(`/notes/${theirNote.id}`, "DELETE");
+  check(
+    !ids.includes(privateNote.id) && ids.includes(matterNote.id) && editOthers.status === 403 && readPrivate.status === 404 &&
+      adminDeletes.status === 204,
+    "notes without a matter are private; only the author edits; an admin can delete"
+  );
+
+  const captured = await json(dApi("/capture", "POST", { text: "File rejoinder", intent: "reminder", date: next, spaceId: dSpace.id }));
+  const recapture = await json(dApi("/capture", "POST", { text: "Zephyrine adjourned", intent: "adjournment", date: next, spaceId: dSpace.id }));
+  check(
+    recapture.next?.id === nextHearing.id &&
+      (await p.reminder.count({ where: { spaceId: dSpace.id, kind: "hearing", status: "open" } })) === 1,
+    "an adjournment to a date that already has a hearing keeps one hearing"
+  );
+  const dPdf = await dApi(`/${today}/pdf`);
+  const pdfHead = Buffer.from(await dPdf.arrayBuffer()).subarray(0, 4).toString();
+  check(
+    captured.reminder?.kind === "deadline" && captured.reminder.allDay === true &&
+      dPdf.status === 200 && dPdf.headers.get("content-type") === "application/pdf" && pdfHead === "%PDF",
+    "a confirmed capture becomes a reminder; the day prints as a PDF"
+  );
+
+  const strangerDay = await json(dApi(`?date=${next}`, "GET", undefined, intruderCookie));
+  const strangerParse = await json(dApi("/parse", "POST", { text: "Zephyrine adjourned to tomorrow" }, intruderCookie));
+  const strangerStatuses = [
+    (await dApi(`/hearings/${nextHearing.id}/outcome`, "POST", { outcome: "heard" }, intruderCookie)).status,
+    (await dApi("/notes", "POST", { text: "x", spaceId: dSpace.id }, intruderCookie)).status,
+    (await dApi(`/notes/${matterNote.id}`, "DELETE", undefined, intruderCookie)).status,
+    (await dApi("/capture", "POST", { text: "x", intent: "note", spaceId: dSpace.id }, intruderCookie)).status,
+  ];
+  check(
+    strangerDay.hearingCount === 0 && strangerParse.matches.length === 0 && strangerStatuses.every((x) => x === 404),
+    `another firm sees none of the diary and gets 404 on it (got ${strangerStatuses.join(",")})`
+  );
+
+  const savedProvider = process.env.EMAIL_PROVIDER;
+  process.env.EMAIL_PROVIDER = "console";
+  await p.reminder.create({ data: { spaceId: dSpace.id, title: "Hearing", kind: "hearing", dueAt: zonedTime(today, 15, 0, tz), assigneeId: user.id } });
+  await p.user.update({ where: { id: user.id }, data: { morningBrief: true, lastBriefOn: null } });
+  const at730 = zonedTime(today, 7, 30, tz);
+  const at630 = zonedTime(today, 6, 30, tz);
+  const early = await runMorningBriefs(at630, [user.id]);
+  const first = await runMorningBriefs(at730, [user.id]);
+  const second = await runMorningBriefs(at730, [user.id]);
+  process.env.EMAIL_PROVIDER = savedProvider;
+  check(early === 0 && first === 1 && second === 0, "the morning brief goes once, at 7:00 in the user's zone");
+  await p.user.deleteMany({ where: { id: { in: teamUsers.splice(0) } } });
 
   await dropUser(intruder.id);
 } finally {

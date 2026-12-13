@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useQuickCreate } from "@/components/QuickCreate";
+import { TodayCard } from "@/components/diary/TodayCard";
 import { GroupedSection, Icons, SegmentedControl, StatusDot, btnIcon, btnPrimary, useConfirm } from "@/components/ui";
 import {
   KIND_LABEL,
@@ -100,6 +101,8 @@ export default function DashboardPage() {
           <Icons.Plus className="h-4 w-4" strokeWidth={2.4} /> New Space
         </button>
       </div>
+
+      <TodayCard />
 
       {!loading && upcoming.length > 0 && (
         <GroupedSection title="Upcoming" className="mb-8 animate-slide-up">

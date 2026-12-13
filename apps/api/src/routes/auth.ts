@@ -152,7 +152,7 @@ export async function meOut(userId: string, email: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
-      id: true, email: true, name: true, timezone: true, emailReminders: true,
+      id: true, email: true, name: true, timezone: true, emailReminders: true, morningBrief: true,
       memberships: { select: { role: true, firm: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } },
     },
   });
@@ -203,11 +203,15 @@ authRouter.post("/firms", requireUser, async (req, res) => {
   res.status(201).json(await meOut(req.session!.userId, req.session!.email));
 });
 
-/** Reminder settings: time zone (for emails and all-day reminders) and the email switch. */
+/** Reminder settings: time zone (for emails and all-day reminders), the email switch and the morning brief. */
 authRouter.patch("/me", requireUser, async (req, res) => {
   try {
     const b = req.body ?? {};
-    const data = defined({ timezone: timezone(b, "timezone"), emailReminders: bool(b, "emailReminders") });
+    const data = defined({
+      timezone: timezone(b, "timezone"),
+      emailReminders: bool(b, "emailReminders"),
+      morningBrief: bool(b, "morningBrief"),
+    });
     const userId = req.session!.userId;
     const user = await prisma.$transaction(async (tx) => {
       const before = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { timezone: true } });

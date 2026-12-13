@@ -19,6 +19,7 @@ export interface Me {
   name: string | null;
   timezone: string;
   emailReminders: boolean;
+  morningBrief: boolean;
   firm: { id: string; name: string } | null;
   role: Role | null;
   permissions: Action[];

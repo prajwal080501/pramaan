@@ -8,6 +8,7 @@ import { clientsRouter } from "./routes/clients.js";
 import { billingRouter } from "./routes/billing.js";
 import { webhooksRouter } from "./routes/webhooks.js";
 import { invitationsRouter, teamRouter } from "./routes/team.js";
+import { diaryRouter } from "./routes/diary.js";
 import { jsonReplacer } from "./middleware/idempotency.js";
 import { startReminderScheduler } from "./lib/reminders.js";
 import { retryPendingDocuments } from "./ingest/pipeline.js";
@@ -32,6 +33,7 @@ app.use("/api/clients", clientsRouter);
 app.use("/api/billing", billingRouter);
 app.use("/api/team", teamRouter);
 app.use("/api/invitations", invitationsRouter);
+app.use("/api/diary", diaryRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found" });

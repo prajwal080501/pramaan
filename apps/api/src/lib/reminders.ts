@@ -3,6 +3,7 @@ import { prisma } from "./prisma.js";
 import { escapeHtml, sendEmail } from "./email.js";
 import { markReadyFollowUps } from "./billing/followups.js";
 import { cleanIdempotencyKeys } from "../middleware/idempotency.js";
+import { runMorningBriefs } from "./diary/brief.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -201,6 +202,9 @@ export function startReminderScheduler(intervalMs = 60_000) {
       .then((r) => r.ready && console.log(`${r.ready} invoice follow-up(s) ready to send`))
       .catch((err) => console.error("Follow-up scheduler failed:", err instanceof Error ? err.message : err));
     cleanIdempotencyKeys().catch(() => {});
+    runMorningBriefs()
+      .then((n) => n && console.log(`Sent ${n} morning brief(s)`))
+      .catch((err) => console.error("Morning brief scheduler failed:", err instanceof Error ? err.message : err));
   };
   timer = setInterval(tick, intervalMs);
   timer.unref();

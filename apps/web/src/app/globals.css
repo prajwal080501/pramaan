@@ -134,3 +134,11 @@ textarea:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Horizontal strips (the diary's days) scroll without a visible bar. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

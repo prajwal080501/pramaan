@@ -8,6 +8,7 @@ import { RemindersBell, SettingsSheet, type Me } from "@/components/Toolbar";
 import { NewMenu, QuickCreateProvider, SectionSwitcher } from "@/components/QuickCreate";
 import { MeProvider } from "@/components/MeProvider";
 import { NoFirm } from "@/components/NoFirm";
+import { CaptureButton, CaptureProvider } from "@/components/diary/QuickCapture";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -31,11 +32,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     <MeProvider me={user} setMe={setUser}>
     <ConfirmProvider>
       <QuickCreateProvider>
+      <CaptureProvider>
         <div className="min-h-screen bg-canvas">
           <nav className="material sticky top-0 z-40 border-b border-separator">
-            <div className="mx-auto flex h-13 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-              <div className="flex min-w-0 items-center gap-4">
-                <Link href="/dashboard" className="flex shrink-0 items-center gap-2 text-[15px] font-semibold text-label">
+            <div className="mx-auto flex h-13 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6 lg:px-8">
+              <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+                <Link href="/dashboard" className="hidden shrink-0 items-center gap-2 text-[15px] font-semibold text-label sm:flex">
                   <span className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-gradient-to-b from-[#2e8fff] to-brand-600 text-white shadow-[0_1px_3px_rgb(0_113_227/0.35)]">
                     <Icons.Logo className="h-4 w-4" />
                   </span>
@@ -43,7 +45,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 </Link>
                 {user?.firm && <SectionSwitcher />}
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center sm:gap-1">
+                {user?.firm && <CaptureButton />}
                 {user?.firm && <NewMenu />}
                 {user?.firm && <RemindersBell />}
                 {user && (
@@ -61,7 +64,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                     </span>
                   </button>
                 )}
-                <button onClick={handleLogout} className={button("ghost", "sm")} title="Log out">
+                <button onClick={handleLogout} className={`${button("ghost", "sm")} max-sm:hidden`} title="Log out">
                   <Icons.Logout className="h-4 w-4" />
                   <span className="hidden sm:inline">Log out</span>
                 </button>
@@ -82,6 +85,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             />
           )}
         </div>
+      </CaptureProvider>
       </QuickCreateProvider>
     </ConfirmProvider>
     </MeProvider>

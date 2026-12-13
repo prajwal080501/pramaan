@@ -7,6 +7,7 @@ import { FormError, GroupedSection, Icons, Modal, ModalHeader, SheetFooter, Spin
 import { KIND_LABEL, api, formatDue, isOverdue, type UpcomingReminder } from "@/lib/matter";
 import { ROLE_LABEL, type Me } from "@/lib/team";
 import { TeamSheet } from "./TeamSheet";
+import { VOICE_LANGS, setVoiceLang, useSpeechSupported, useVoiceLang } from "./diary/VoiceButton";
 
 export type { Me };
 
@@ -122,6 +123,10 @@ export function SettingsSheet({ me, onClose, onSaved }: { me: Me; onClose: () =>
   const [showTeam, setShowTeam] = useState(false);
   const [timezone, setTimezone] = useState(me.timezone);
   const [emailReminders, setEmailReminders] = useState(me.emailReminders);
+  const [morningBrief, setMorningBrief] = useState(me.morningBrief);
+  const savedLang = useVoiceLang();
+  const [voiceLang, setLang] = useState(savedLang);
+  const speech = useSpeechSupported();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [browserZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -131,7 +136,9 @@ export function SettingsSheet({ me, onClose, onSaved }: { me: Me; onClose: () =>
     setSaving(true);
     setError("");
     try {
-      onSaved(await api<Me>("/auth/me", { method: "PATCH", body: { timezone, emailReminders } }));
+      const saved = await api<Me>("/auth/me", { method: "PATCH", body: { timezone, emailReminders, morningBrief } });
+      setVoiceLang(voiceLang);
+      onSaved(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save");
       setSaving(false);
@@ -198,6 +205,37 @@ export function SettingsSheet({ me, onClose, onSaved }: { me: Me; onClose: () =>
               Use this device&apos;s time zone ({browserZone.replaceAll("_", " ")})
             </button>
           )}
+          <GroupedSection
+            title="Diary"
+            footer={`The brief lists your hearings and what is due, at 7:00 AM your time. ${speech ? "Dictation uses this browser's speech recognition, on the device where it can." : "This browser has no speech recognition; dictation works in Chrome, Edge and Safari."}`}
+          >
+            <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-1.5">
+              <span className="text-[15px] text-label">Morning brief by email</span>
+              <Toggle checked={morningBrief} onChange={setMorningBrief} label="Morning brief by email" />
+            </div>
+            {speech && (
+              <label className="flex min-h-11 items-center gap-4 px-4 py-1.5">
+                <span className="w-32 shrink-0 text-[15px] text-label">Dictation</span>
+                <select value={voiceLang} onChange={(e) => setLang(e.target.value)} className={`${rowInputClass} cursor-pointer appearance-none text-brand-600 [text-align-last:right]`}>
+                  {VOICE_LANGS.map((l) => (
+                    <option key={l.value} value={l.value}>{l.label}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </GroupedSection>
+          <GroupedSection>
+            <button
+              type="button"
+              onClick={async () => {
+                await fetch("/api/auth/logout", { method: "POST" });
+                window.location.replace(new URL("/login", window.location.origin));
+              }}
+              className="flex min-h-11 w-full items-center px-4 text-left text-[15px] text-sys-red hover:bg-black/[0.03]"
+            >
+              Log Out
+            </button>
+          </GroupedSection>
         </div>
         <SheetFooter>
           <button type="button" onClick={onClose} className={btnSecondary}>
