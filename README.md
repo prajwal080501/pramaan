@@ -61,7 +61,7 @@ echo "EXPO_PUBLIC_API_URL=http://10.0.2.2:3000" > .env.local   # or point at loc
 npm run build:apk                  # installable APK via EAS (needs an Expo account)
 ```
 
-The release build is kept small: arm64 only, R8 minification and resource shrinking (`expo-build-properties` in `app.json`). The app signs in with a Bearer token kept in the Android keystore (`expo-secure-store`); PDFs go from the phone to private Blob storage through a URL the API presigns for that matter's folder.
+The release build is kept small: ARM only (64- and 32-bit, for budget phones running a 32-bit Android), R8 minification and resource shrinking (`expo-build-properties` in `app.json`). The app signs in with a Bearer token kept in the Android keystore (`expo-secure-store`); PDFs go from the phone to private Blob storage through a URL the API presigns for that matter's folder.
 
 ## What users asked for, and what the app does
 
