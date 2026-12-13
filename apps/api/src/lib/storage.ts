@@ -11,6 +11,11 @@ import { del, get, list, put } from "@vercel/blob";
  * keep their "uploads/<spaceId>/..." paths; the local driver reads those as they are.
  */
 
+// A token pasted from the store's .env.local tab may keep its quotes or a trailing newline.
+// The SDK signs client upload tokens with the raw value, so Blob would answer "Access denied".
+const rawToken = process.env.BLOB_READ_WRITE_TOKEN;
+if (rawToken) process.env.BLOB_READ_WRITE_TOKEN = rawToken.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+
 export const usesBlob = () => !!process.env.BLOB_READ_WRITE_TOKEN;
 
 /** The folder every file of a matter lives under; deleting the matter deletes it. */
