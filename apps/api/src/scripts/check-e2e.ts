@@ -27,6 +27,8 @@ import { financialYear } from "../lib/billing/fy.js";
 import { receivablesSummary } from "../lib/billing/insight.js";
 import { markReadyFollowUps } from "../lib/billing/followups.js";
 import { createFirmFor } from "../lib/access.js";
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
+import { signInWithGoogle, verifyGoogleIdToken } from "../lib/google.js";
 
 const API = process.env.API_URL ?? "http://localhost:4000";
 const p = new PrismaClient();
@@ -789,6 +791,52 @@ try {
     "invoice numbering is per firm"
   );
   for (const id of teamUsers) await p.user.delete({ where: { id } });
+
+  // 14. Sign in with Google: token verification with a local key, and account linking.
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
+  const localKeys = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256" }] });
+  const savedClientId = process.env.GOOGLE_CLIENT_ID;
+  process.env.GOOGLE_CLIENT_ID = "check-client.apps.googleusercontent.com";
+  const idToken = (claims: Record<string, unknown>, aud = process.env.GOOGLE_CLIENT_ID!, iss = "https://accounts.google.com") =>
+    new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(iss).setAudience(aud).setIssuedAt().setExpirationTime("5m").sign(privateKey);
+  const good = await verifyGoogleIdToken(await idToken({ sub: "g-1", email: "Someone@Example.test", email_verified: true }), localKeys);
+  const rejects = async (t: Promise<string>) => verifyGoogleIdToken(await t, localKeys).then(() => false, () => true);
+  check(
+    good.sub === "g-1" && good.email === "someone@example.test" && good.email_verified &&
+      (await rejects(idToken({ sub: "g-1", email: "a@b.test" }, "someone-else"))) &&
+      (await rejects(idToken({ sub: "g-1", email: "a@b.test" }, undefined, "https://evil.test"))),
+    "Google ID tokens: signature, audience and issuer are checked"
+  );
+  process.env.GOOGLE_CLIENT_ID = savedClientId;
+
+  const gSub = `g-${Date.now()}-a`;
+  const linked = await signInWithGoogle({ sub: gSub, email: user.email, email_verified: true });
+  const relinked = await signInWithGoogle({ sub: gSub, email: "changed@example.test", email_verified: true });
+  const unverified = await signInWithGoogle({ sub: `g-${Date.now()}-b`, email: user.email, email_verified: false }).then(() => false, () => true);
+  const freshEmail = `google-new-${Date.now()}@test.invalid`;
+  const fresh = await signInWithGoogle({ sub: `g-${Date.now()}-c`, email: freshEmail, email_verified: true, name: "New Advocate" });
+  const freshUser = await p.user.findUniqueOrThrow({ where: { id: fresh.id }, include: { memberships: true } });
+  check(
+    linked.id === user.id && !linked.created && relinked.id === user.id && unverified &&
+      fresh.created && freshUser.passwordHash === null && freshUser.memberships.length === 1 && freshUser.memberships[0].role === "admin",
+    "Google: a verified email links to the existing account, the link holds by Google id, unverified is refused, a new email gets its own firm"
+  );
+  const gInviteEmail = `google-invited-${Date.now()}@test.invalid`;
+  const gInvite = await json(tApi("/team/invitations", "POST", { email: gInviteEmail, role: "staff" }));
+  const gToken = gInvite.inviteUrl.split("/invite/")[1];
+  const wrongAccount = await signInWithGoogle({ sub: `g-${Date.now()}-d`, email: "other@test.invalid", email_verified: true }, gToken).then(() => false, () => true);
+  const invited = await signInWithGoogle({ sub: `g-${Date.now()}-e`, email: gInviteEmail, email_verified: true }, gToken);
+  const invitedM = await p.membership.findMany({ where: { userId: invited.id } });
+  const forged = await tApi("/auth/google/token", "POST", { idToken: await idToken({ sub: "x", email: "x@test.invalid", email_verified: true }) }, "");
+  const pwOnGoogle = await tApi("/auth/login", "POST", { email: freshEmail, password: "anything" }, "");
+  check(
+    wrongAccount && invitedM.length === 1 && invitedM[0].firmId === user.firmId && invitedM[0].role === "staff" &&
+      forged.status === 401 && pwOnGoogle.status === 401,
+    "Google: an invitation joins that firm (right account only); a forged token is 401; password login on a Google-only account is refused"
+  );
+  await p.authIdentity.deleteMany({ where: { userId: user.id } });
+  await dropUser(fresh.id);
+  await p.user.delete({ where: { id: invited.id } });
 
   await dropUser(intruder.id);
 } finally {

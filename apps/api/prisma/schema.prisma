@@ -10,7 +10,8 @@ datasource db {
 model User {
   id              String           @id @default(cuid())
   email           String           @unique
-  passwordHash    String
+  /// Null for accounts that sign in only with Google.
+  passwordHash    String?
   name            String?
   createdAt       DateTime         @default(now())
   /// IANA zone, used to show reminder times in emails and to place all-day reminders.
@@ -20,6 +21,7 @@ model User {
   /// on every request, so it is only a preference.
   lastFirmId      String?
   memberships     Membership[]
+  identities      AuthIdentity[]
   spaces          Space[]
   spaceMembers    SpaceMember[]
   clients         Client[]
@@ -28,6 +30,21 @@ model User {
   timeEntries     TimeEntry[]
   invitationsSent Invitation[]
   idempotencyKeys IdempotencyKey[]
+}
+
+/// A sign-in provider account linked to a user (Google today). `subject` is the provider's stable
+/// user id; the email is kept for reference only, the link is by subject.
+model AuthIdentity {
+  id        String   @id @default(cuid())
+  userId    String
+  provider  String // google
+  subject   String
+  email     String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, subject])
+  @@index([userId])
 }
 
 /// A law firm or legal department. Matters, clients and billing belong to the firm.

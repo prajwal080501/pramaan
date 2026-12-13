@@ -11,6 +11,8 @@ import { ValidationError, bool, defined, timezone } from "../lib/validate.js";
 import { ALL_DAY_HOUR, syncAlerts, zonedTime } from "../lib/reminders.js";
 import { requireUser } from "../middleware/requireAuth.js";
 import { createFirmFor, permissions, resolveCtx } from "../lib/access.js";
+import { exchangeCode, googleConfigured, safeNext, signInWithGoogle, startGoogleAuth, verifyGoogleIdToken } from "../lib/google.js";
+import { NotFoundError } from "../lib/validate.js";
 
 export const authRouter = Router();
 
@@ -59,7 +61,84 @@ authRouter.post("/login", async (req, res) => {
 
   const token = await signToken({ userId: user.id, email: user.email });
   res.cookie(AUTH_COOKIE, token, authCookieOptions);
-  res.json({ id: user.id, email: user.email, name: user.name });
+  // Mobile apps can't use the httpOnly cookie: they ask for the token to send as a Bearer header.
+  res.json({ id: user.id, email: user.email, name: user.name, ...(req.body.client === "mobile" ? { token } : {}) });
+});
+
+/* ---------- Sign in with Google ---------- */
+
+/** Which sign-in methods the login page should offer. */
+authRouter.get("/providers", (_req, res) => {
+  res.json({ password: true, google: googleConfigured() });
+});
+
+const OAUTH_COOKIE = "g_oauth";
+const oauthCookie = { ...authCookieOptions, maxAge: 10 * 60 * 1000, path: "/api/auth/google" };
+
+/** Web: send the browser to Google, remembering state, the PKCE verifier and where to go after. */
+authRouter.get("/google/start", (req, res) => {
+  if (!googleConfigured()) {
+    res.redirect("/login?error=" + encodeURIComponent("Google sign-in isn't set up on this server."));
+    return;
+  }
+  const { url, state, verifier } = startGoogleAuth();
+  const invite = typeof req.query.invite === "string" ? req.query.invite.slice(0, 100) : "";
+  res.cookie(OAUTH_COOKIE, JSON.stringify({ state, verifier, next: safeNext(req.query.next), invite }), oauthCookie);
+  res.redirect(url);
+});
+
+/** Web: Google sends the browser back here with a code. */
+authRouter.get("/google/callback", async (req, res) => {
+  const { maxAge: _m, ...clear } = oauthCookie;
+  res.clearCookie(OAUTH_COOKIE, clear);
+  let saved: { state?: string; verifier?: string; next?: string; invite?: string } = {};
+  try {
+    saved = JSON.parse(req.cookies?.[OAUTH_COOKIE] ?? "{}");
+  } catch {
+    /* treated as missing below */
+  }
+  const fail = (msg: string) => res.redirect("/login?error=" + encodeURIComponent(msg));
+  if (typeof req.query.error === "string") return void fail("Google sign-in was cancelled.");
+  if (!saved.state || req.query.state !== saved.state || typeof req.query.code !== "string" || !saved.verifier) {
+    return void fail("Google sign-in expired. Please try again.");
+  }
+  try {
+    const claims = await verifyGoogleIdToken(await exchangeCode(req.query.code, saved.verifier));
+    const user = await signInWithGoogle(claims, saved.invite || null);
+    res.cookie(AUTH_COOKIE, await signToken({ userId: user.id, email: user.email }), authCookieOptions);
+    res.redirect(saved.invite ? "/dashboard" : safeNext(saved.next));
+  } catch (err) {
+    fail(err instanceof ValidationError || err instanceof NotFoundError ? err.message : "Google sign-in failed. Please try again.");
+  }
+});
+
+/**
+ * Mobile (and any client with a Google ID token): verify it and sign in. Returns the session as a
+ * cookie and as `token` for an Authorization: Bearer header.
+ */
+authRouter.post("/google/token", async (req, res) => {
+  const idToken = typeof req.body?.idToken === "string" ? req.body.idToken : "";
+  if (!idToken) {
+    res.status(400).json({ error: "idToken is required" });
+    return;
+  }
+  let claims;
+  try {
+    claims = await verifyGoogleIdToken(idToken);
+  } catch (err) {
+    res.status(401).json({ error: err instanceof ValidationError ? err.message : "Invalid Google token" });
+    return;
+  }
+  try {
+    const user = await signInWithGoogle(claims, typeof req.body?.invite === "string" ? req.body.invite : null);
+    const token = await signToken({ userId: user.id, email: user.email });
+    res.cookie(AUTH_COOKIE, token, authCookieOptions);
+    res.json({ token, created: user.created, me: await meOut(user.id, user.email) });
+  } catch (err) {
+    if (err instanceof ValidationError) res.status(400).json({ error: err.message });
+    else if (err instanceof NotFoundError) res.status(404).json({ error: err.message });
+    else throw err;
+  }
 });
 
 authRouter.post("/logout", (_req, res) => {

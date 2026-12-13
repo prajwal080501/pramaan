@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+
+const noSubscribe = () => () => {};
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { button, inputClass, Spinner } from "@/components/ui";
@@ -17,6 +19,13 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  // Errors from Google sign-in come back as ?error=; read after hydration so server and client agree.
+  const urlError = useSyncExternalStore(
+    noSubscribe,
+    () => new URLSearchParams(window.location.search).get("error") ?? "",
+    () => ""
+  );
+  const shownError = error || urlError;
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -54,8 +63,8 @@ export default function LoginPage() {
         <GoogleButton />
       </div>
 
-      {error && (
-        <div className="mb-4 animate-slide-up rounded-[10px] bg-sys-red-bg px-3.5 py-2.5 text-[13px] text-sys-red" role="alert">{error}</div>
+      {shownError && (
+        <div className="mb-4 animate-slide-up rounded-[10px] bg-sys-red-bg px-3.5 py-2.5 text-[13px] text-sys-red" role="alert">{shownError}</div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">

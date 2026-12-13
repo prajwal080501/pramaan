@@ -204,7 +204,7 @@ teamRouter.delete(
 
 export const invitationsRouter = Router();
 
-async function findInvitation(token: string) {
+export async function findInvitation(token: string) {
   const inv = await prisma.invitation.findUnique({
     where: { tokenHash: hashToken(token) },
     include: { firm: { select: { id: true, name: true } } },

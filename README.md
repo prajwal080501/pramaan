@@ -24,10 +24,12 @@ npm run setup   # install, start Postgres in Docker, apply migrations
 npm run dev     # API on :4000, web on :3000
 ```
 
+**Sign in with Google** (optional): create an OAuth client ID (type *Web application*) in Google Cloud Console → APIs & Services → Credentials, add `${APP_URL}/api/auth/google/callback` as an authorised redirect URI, and set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `APP_URL` in `.env`. The login page shows "Continue with Google" only when these are set. A mobile app signs in by posting the ID token from the platform's Google sign-in to `POST /api/auth/google/token` (its client IDs go in `GOOGLE_MOBILE_CLIENT_IDS`), and sends the returned `token` as `Authorization: Bearer`.
+
 Checks:
 
 ```bash
-npm run check:e2e -w apps/api   # 82 checks against the running API: versions, deletion, access, uploads, matters, billing
+npm run check:e2e -w apps/api   # 85 checks against the running API: versions, deletion, access, uploads, matters, billing
 npm run eval:pdfs -w apps/api -- <pdf folder> <report.md>   # accuracy on real PDFs (see "Testing")
 ```
 
@@ -87,6 +89,7 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 - A matter is visible to the whole firm unless it is **Restricted**: then only the people chosen, its creator and admins see it. Everyone else gets 404, in every list too.
 - Each person has their own chat thread in a matter. Reminders have an assignee, and alerts go to them.
 - The role is read from the database on every request, so removing someone locks them out at once; their work stays with the firm.
+- **Google sign-in** (`src/lib/google.ts`) needs no SDK: the web uses the authorization-code flow with PKCE, and Google's ID token is verified with `jose` against Google's keys (issuer, audience, expiry). A Google account is linked by its stable id; the first time, a *verified* email that matches an existing user links to it, and a new email gets a new account and firm (or joins the firm it was invited to). Password login keeps working. Sessions also work as `Authorization: Bearer` for mobile.
 
 **Clients** (`src/routes/clients.ts`, web `/clients`):
 - A `Client` belongs to one user: an individual or an organisation, with contact person, email, phone, address, PAN/GSTIN and notes. A matter links to one client through `Space.clientId`. Deleting a client unlinks its matters (`ON DELETE SET NULL`); it never deletes them.
@@ -103,7 +106,7 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 - Fee terms and receipts are found at ingestion by rules over each chunk's sentences and key-value facts (`src/lib/billing/fees.ts`). Labels come from templates, never document text. Deleting the document removes them.
 - Insight is statistics: aging buckets, DSO (shown once there are 3 invoices in 90 days), each client's usual days to pay, and a chase priority of balance × days overdue.
 - The minute scheduler moves follow-ups from `pending` to `ready`. Only `POST /billing/follow-ups/:id/send` emails one, and `?dryRun=1` shows the exact email first. Invoice emails attach the PDF and contain invoice figures only.
-- Razorpay is optional, with each firm's own keys. Secrets are encrypted with AES-256-GCM using `APP_ENCRYPTION_KEY`. The webhook `/api/webhooks/razorpay/:userId` checks the HMAC signature on the raw body, and `Payment.externalId` is unique, so a replayed event records nothing.
+- Razorpay is optional, with each firm's own keys. Secrets are encrypted with AES-256-GCM using `APP_ENCRYPTION_KEY`. The webhook `/api/webhooks/razorpay/:firmId` checks the HMAC signature on the raw body, and `Payment.externalId` is unique, so a replayed event records nothing.
 - `Idempotency-Key` is honoured on creating and issuing invoices and on recording payments, so a mobile client can retry safely.
 - The invoice PDF is drawn with pdfkit and bundled Noto Sans (`apps/api/assets/fonts`, OFL), which has the ₹ glyph.
 
@@ -121,7 +124,7 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 
 ## Testing
 
-- `npm run check:e2e -w apps/api` uses a throwaway user against the running API. Its 82 checks cover:
+- `npm run check:e2e -w apps/api` uses a throwaway user against the running API. Its 85 checks cover:
   - answers never come from a version that is processing or replaced, and out-of-order finishes are handled;
   - identical re-uploads are skipped and history is ordered;
   - deletion removes all versions and redacts exactly the right answers, with no stored message still containing the deleted figures;
@@ -132,6 +135,7 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
   - matter details, parties, reminder alerts (sent once, removed on complete), tasks and suggestions;
   - clients: create, search and update; another user's client is 404 and can't be attached to their matter; deleting a client keeps its matters;
   - teams: an invited lawyer sees the firm's matters and clients; invitations work once, expire and can be withdrawn; staff and accounts get 403 where their role ends; restricted matters are 404 to people not on them; removing a member locks them out and reassigns their reminders; the last admin can't step down;
+  - Google sign-in: token signature, audience and issuer; linking by verified email; unverified refused; invitations join the right firm; forged tokens are 401;
   - billing: amount in words and every GST case; fee and receipt extraction; nothing billed twice; issued invoices locked; 5 concurrent issues getting consecutive numbers and a separate counter per financial year; partial payments and retainers; aging; follow-ups never sent without approval; the PDF; another user getting 404 on every billing route; the Razorpay webhook rejecting a bad signature and ignoring a replay.
 - `npm run eval:pdfs -w apps/api` uploads real PDFs and asks questions with known answers plus off-topic ones. It logs the gate scores for each question. Results on three deliberately messy public PDFs:
 
