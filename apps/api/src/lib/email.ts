@@ -10,13 +10,17 @@ export interface Email {
   subject: string;
   text: string;
   html: string;
+  /** Replies go to the firm, not to the sending address. */
+  replyTo?: string;
+  attachments?: { filename: string; content: Buffer }[];
 }
 
 export async function sendEmail(email: Email): Promise<void> {
   const provider = process.env.EMAIL_PROVIDER ?? "console"; // read per call, so tests can switch it
   if (provider === "resend") return sendWithResend(email);
   if (provider !== "console") throw new Error(`Unknown EMAIL_PROVIDER "${provider}"`);
-  console.log(`[email] to=${email.to} subject=${JSON.stringify(email.subject)}\n${email.text}`);
+  const files = email.attachments?.map((a) => `${a.filename} (${a.content.length} bytes)`).join(", ");
+  console.log(`[email] to=${email.to} subject=${JSON.stringify(email.subject)}${files ? ` attachments=${files}` : ""}\n${email.text}`);
 }
 
 async function sendWithResend(email: Email) {
@@ -27,7 +31,15 @@ async function sendWithResend(email: Email) {
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: [email.to], subject: email.subject, text: email.text, html: email.html }),
+    body: JSON.stringify({
+      from,
+      to: [email.to],
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
+      reply_to: email.replyTo,
+      attachments: email.attachments?.map((a) => ({ filename: a.filename, content: a.content.toString("base64") })),
+    }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {

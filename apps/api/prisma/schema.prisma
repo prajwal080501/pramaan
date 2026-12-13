@@ -8,24 +8,29 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  passwordHash String
-  name         String?
-  createdAt    DateTime @default(now())
+  id              String           @id @default(cuid())
+  email           String           @unique
+  passwordHash    String
+  name            String?
+  createdAt       DateTime         @default(now())
   /// IANA zone, used to show reminder times in emails and to place all-day reminders.
-  timezone       String  @default("Asia/Kolkata")
-  emailReminders Boolean @default(true)
-  spaces       Space[]
-  clients      Client[]
+  timezone        String           @default("Asia/Kolkata")
+  emailReminders  Boolean          @default(true)
+  spaces          Space[]
+  clients         Client[]
+  billingProfile  BillingProfile?
+  invoiceCounters InvoiceCounter[]
+  invoices        Invoice[]
+  payments        Payment[]
+  idempotencyKeys IdempotencyKey[]
 }
 
 /// A client of the user (a person or an organisation). Matters link to it with Space.clientId.
 /// Deleting a client unlinks its matters; it never deletes them.
 model Client {
-  id            String   @id @default(cuid())
+  id            String    @id @default(cuid())
   userId        String
-  type          String   @default("individual") // individual | organisation
+  type          String    @default("individual") // individual | organisation
   name          String
   contactPerson String?
   email         String?
@@ -33,11 +38,17 @@ model Client {
   address       String?
   /// PAN / GSTIN / other ID
   taxId         String?
-  notes         String?  @db.Text
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// GSTIN, if the client is GST-registered. Its first two digits give the state.
+  gstin         String?
+  /// Two-digit GST state code (place of supply), e.g. "27" for Maharashtra.
+  stateCode     String?
+  notes         String?   @db.Text
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   spaces        Space[]
+  invoices      Invoice[]
+  payments      Payment[]
 
   @@index([userId, name])
 }
@@ -45,26 +56,30 @@ model Client {
 /// A space is a legal matter: documents + chat, plus the matter's details, parties,
 /// reminders and tasks.
 model Space {
-  id        String        @id @default(cuid())
-  name      String
-  userId    String
-  createdAt DateTime      @default(now())
+  id           String        @id @default(cuid())
+  name         String
+  userId       String
+  createdAt    DateTime      @default(now())
   matterNumber String?
   clientId     String?
   practiceArea String?
-  status       String    @default("open") // open | on_hold | closed
+  status       String        @default("open") // open | on_hold | closed
   openedAt     DateTime?
-  description  String?   @db.Text
+  description  String?       @db.Text
   court        String?
   caseNumber   String?
   judge        String?
-  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  client    Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  documents Document[]
-  messages  ChatMessage[]
-  parties   Party[]
-  reminders Reminder[]
-  tasks     Task[]
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client       Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  documents    Document[]
+  messages     ChatMessage[]
+  parties      Party[]
+  reminders    Reminder[]
+  tasks        Task[]
+  feeItems     FeeItem[]
+  timeEntries  TimeEntry[]
+  expenses     Expense[]
+  invoices     Invoice[]
 
   @@index([clientId])
 }
@@ -148,48 +163,48 @@ model Task {
 }
 
 model Document {
-  id          String   @id @default(cuid())
-  name        String
-  filePath    String
-  textContent String   @default("") @db.Text
-  parseStatus String   @default("pending") // pending | parsing | chunking | done | failed
-  parseError  String?
-  spaceId     String
-  createdAt   DateTime @default(now())
+  id                 String    @id @default(cuid())
+  name               String
+  filePath           String
+  textContent        String    @default("") @db.Text
+  parseStatus        String    @default("pending") // pending | parsing | chunking | done | failed
+  parseError         String?
+  spaceId            String
+  createdAt          DateTime  @default(now())
   /// All versions of one logical document share a versionGroupId; each upload is one row.
-  versionGroupId String    @default(cuid())
-  version        Int       @default(1)
+  versionGroupId     String    @default(cuid())
+  version            Int       @default(1)
   /// Set when a newer version of the same document finished indexing. Superseded rows keep
   /// their file and parse output for history, but have no chunks and are never searched.
-  supersededAt   DateTime?
+  supersededAt       DateTime?
   /// sha256 of the uploaded file, used to skip re-uploads of an identical version.
-  contentHash    String?
+  contentHash        String?
   /// Written once at ingestion by one small LLM call (lib/insights.ts); null if it failed.
-  summary            String?  @db.Text
-  suggestedQuestions String[] @default([])
-  space       Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
-  chunks      Chunk[]
+  summary            String?   @db.Text
+  suggestedQuestions String[]  @default([])
+  space              Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  chunks             Chunk[]
 
   @@unique([versionGroupId, version])
   @@index([spaceId, versionGroupId])
 }
 
 model Chunk {
-  id         String   @id @default(cuid())
+  id         String                        @id @default(cuid())
   documentId String
   pageNumber Int?
   heading    String?
-  content    String   @db.Text
-  metadata   Json     @default("{}")
+  content    String                        @db.Text
+  metadata   Json                          @default("{}")
   /// pgvector, written and searched with raw SQL (see src/lib/vectorStore.ts).
   /// halfvec: HNSW indexes cap plain `vector` at 2000 dims; halfvec allows 4000 at half the storage.
   embedding  Unsupported("halfvec(3072)")?
   /// Full-text search vector: a Postgres GENERATED column from heading + content (see the
   /// pgvector_chunks migration). Prisma reads the generation expression as a default, so it is
   /// mirrored here verbatim; otherwise `migrate dev` tries to drop it.
-  tsv        Unsupported("tsvector")? @default(dbgenerated("to_tsvector('english'::regconfig, regexp_replace(((COALESCE(heading, ''::text) || ' '::text) || content), '(\\d)[,.](?=\\d)'::text, '\\1'::text, 'g'::text))"))
-  createdAt  DateTime @default(now())
-  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  tsv        Unsupported("tsvector")?      @default(dbgenerated("to_tsvector('english'::regconfig, regexp_replace(((COALESCE(heading, ''::text) || ' '::text) || content), '(\\d)[,.](?=\\d)'::text, '\\1'::text, 'g'::text))"))
+  createdAt  DateTime                      @default(now())
+  document   Document                      @relation(fields: [documentId], references: [id], onDelete: Cascade)
 
   @@index([documentId])
   @@index([tsv], type: Gin)
@@ -199,16 +214,233 @@ model Chunk {
 }
 
 model ChatMessage {
-  id        String   @id @default(cuid())
-  role      String
-  content   String   @db.Text
-  citations Json     @default("[]") // [{ sourceId, chunkId, documentId, docName, page, snippet }]
+  id                String   @id @default(cuid())
+  role              String
+  content           String   @db.Text
+  citations         Json     @default("[]") // [{ sourceId, chunkId, documentId, docName, page, snippet }]
   /// Every document (version) whose text was sent to the LLM for this answer, cited or not.
   /// Deleting any of them redacts the answer, since it may contain their content.
   sourceDocumentIds String[] @default([])
-  spaceId   String
-  createdAt DateTime @default(now())
-  space     Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  spaceId           String
+  createdAt         DateTime @default(now())
+  space             Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
 
   @@index([sourceDocumentIds], type: Gin)
+}
+
+/**
+ * ---------------- Billing ----------------
+ */
+/// Money is stored in paise (BigInt). Issued invoices are tax records: deleting a client or a
+/// matter sets the link to null and the invoice keeps its frozen `snapshot`.
+
+/// The firm's billing details, one per user.
+model BillingProfile {
+  id                       String   @id @default(cuid())
+  userId                   String   @unique
+  firmName                 String?
+  address                  String?  @db.Text
+  /// Two-digit GST state code of the firm (place of supply comparisons).
+  stateCode                String?
+  gstin                    String?
+  pan                      String?
+  gstRegistered            Boolean  @default(false)
+  invoicePrefix            String   @default("INV")
+  paymentTermsDays         Int      @default(15)
+  defaultHourlyRate        BigInt   @default(0)
+  bankDetails              String?  @db.Text
+  upiId                    String?
+  /// Days relative to the due date when a follow-up is drafted (negative = before).
+  followUpDays             Int[]    @default([-3, 0, 7, 14])
+  razorpayKeyId            String?
+  /// AES-256-GCM, see lib/billing/secrets.ts.
+  razorpayKeySecretEnc     String?
+  razorpayWebhookSecretEnc String?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+  user                     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Next invoice number per financial year (April–March). Locked with FOR UPDATE when issuing,
+/// so numbers are consecutive without gaps.
+model InvoiceCounter {
+  userId String
+  fy     String // e.g. "2026-27"
+  next   Int    @default(1)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, fy])
+}
+
+/// A fee term on a matter. "suggested" rows were read from a document and wait for the user.
+model FeeItem {
+  id               String   @id @default(cuid())
+  spaceId          String
+  label            String
+  kind             String // fixed | per_appearance | hourly | retainer
+  amount           BigInt
+  status           String   @default("active") // active | suggested | dismissed
+  sourceDocumentId String?
+  sourcePage       Int?
+  sourceQuote      String?
+  createdAt        DateTime @default(now())
+  space            Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId, status])
+  @@index([sourceDocumentId])
+}
+
+model TimeEntry {
+  id          String   @id @default(cuid())
+  spaceId     String
+  date        DateTime
+  minutes     Int
+  description String
+  /// Paise per hour.
+  rate        BigInt
+  billable    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  space       Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId, date])
+}
+
+/// A disbursement (court fee, stamp duty, travel) passed on at cost; never taxed.
+model Expense {
+  id               String   @id @default(cuid())
+  spaceId          String
+  date             DateTime
+  description      String
+  amount           BigInt
+  status           String   @default("active") // active | suggested | dismissed
+  sourceDocumentId String?
+  sourcePage       Int?
+  sourceQuote      String?
+  createdAt        DateTime @default(now())
+  space            Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId, status])
+  @@index([sourceDocumentId])
+}
+
+model Invoice {
+  id              String              @id @default(cuid())
+  userId          String
+  clientId        String?
+  spaceId         String?
+  /// Null while a draft; set once on issue and never reused.
+  number          String?
+  status          String              @default("draft") // draft | issued | partially_paid | paid | void
+  issueDate       DateTime?
+  dueDate         DateTime?
+  taxMode         String              @default("none") // none | forward | reverse_charge
+  placeOfSupply   String?
+  /// Firm and client billing details, frozen on issue.
+  snapshot        Json                @default("{}")
+  notes           String?             @db.Text
+  subtotal        BigInt              @default(0)
+  cgst            BigInt              @default(0)
+  sgst            BigInt              @default(0)
+  igst            BigInt              @default(0)
+  total           BigInt              @default(0)
+  amountPaid      BigInt              @default(0)
+  razorpayLinkId  String?
+  razorpayLinkUrl String?
+  sentAt          DateTime?
+  voidedAt        DateTime?
+  voidReason      String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client          Client?             @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  space           Space?              @relation(fields: [spaceId], references: [id], onDelete: SetNull)
+  lines           InvoiceLine[]
+  allocations     PaymentAllocation[]
+  followUps       InvoiceFollowUp[]
+
+  @@unique([userId, number])
+  @@index([userId, status, dueDate])
+  @@index([clientId])
+  @@index([spaceId])
+}
+
+model InvoiceLine {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  position    Int     @default(0)
+  kind        String // fee | time | expense
+  description String
+  sacCode     String?
+  /// Thousandths, so 1.5 hours is 1500.
+  quantity    Int     @default(1000)
+  rate        BigInt
+  amount      BigInt
+  taxable     Boolean @default(true)
+  /// What this line bills: reminder (a hearing), time, expense or fee. Unique, so nothing is
+  /// billed twice; cleared when the invoice is voided so the work can be billed again.
+  sourceType  String?
+  sourceId    String?
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceType, sourceId])
+  @@index([invoiceId])
+}
+
+/// Money received. The part not allocated to invoices is the client's retainer balance.
+model Payment {
+  id          String              @id @default(cuid())
+  userId      String
+  clientId    String?
+  date        DateTime
+  amount      BigInt
+  method      String // bank | upi | cash | cheque | razorpay | other
+  reference   String?
+  /// Razorpay payment id; unique so a replayed webhook records nothing new.
+  externalId  String?             @unique
+  createdAt   DateTime            @default(now())
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client      Client?             @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  allocations PaymentAllocation[]
+
+  @@index([userId, date])
+  @@index([clientId])
+}
+
+model PaymentAllocation {
+  id        String   @id @default(cuid())
+  paymentId String
+  invoiceId String
+  amount    BigInt
+  createdAt DateTime @default(now())
+  payment   Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@index([invoiceId])
+}
+
+/// A payment reminder to the client. The scheduler moves due rows to "ready"; only the lawyer's
+/// approval sends them.
+model InvoiceFollowUp {
+  id        String    @id @default(cuid())
+  invoiceId String
+  dueAt     DateTime
+  status    String    @default("pending") // pending | ready | sent | skipped
+  sentAt    DateTime?
+  invoice   Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([status, dueAt])
+  @@index([invoiceId])
+}
+
+/// Stored responses for retried POSTs (Idempotency-Key header), kept 24 hours.
+model IdempotencyKey {
+  userId    String
+  key       String
+  status    Int
+  body      Json
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, key])
 }

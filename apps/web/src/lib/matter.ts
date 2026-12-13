@@ -32,6 +32,8 @@ export interface Client extends ClientRef {
   phone: string | null;
   address: string | null;
   taxId: string | null;
+  gstin: string | null;
+  stateCode: string | null;
   notes: string | null;
   createdAt: string;
 }

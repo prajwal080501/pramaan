@@ -5,12 +5,19 @@ import { authRouter } from "./routes/auth.js";
 import { spacesRouter } from "./routes/spaces.js";
 import { upcomingRouter } from "./routes/upcoming.js";
 import { clientsRouter } from "./routes/clients.js";
+import { billingRouter } from "./routes/billing.js";
+import { webhooksRouter } from "./routes/webhooks.js";
+import { jsonReplacer } from "./middleware/idempotency.js";
 import { startReminderScheduler } from "./lib/reminders.js";
 import { retryPendingDocuments } from "./ingest/pipeline.js";
 
 const app = express();
 const PORT = Number(process.env.API_PORT ?? 4000);
 
+// Money is BigInt paise on the server; it leaves as a plain number of paise.
+app.set("json replacer", jsonReplacer);
+// Webhooks verify a signature over the raw body, so they are mounted before the JSON parser.
+app.use("/api/webhooks", webhooksRouter);
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 
@@ -21,6 +28,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/spaces", spacesRouter);
 app.use("/api/reminders", upcomingRouter);
 app.use("/api/clients", clientsRouter);
+app.use("/api/billing", billingRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found" });

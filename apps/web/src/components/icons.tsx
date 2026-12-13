@@ -195,6 +195,18 @@ export const Icons = {
       <path d="M16 16l4.5 4.5" />
     </Icon>
   ),
+  Clock: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+    </Icon>
+  ),
+  Receipt: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M6 3.5h12v17l-2.5-1.5-2 1.5-1.5-1.2-1.5 1.2-2-1.5L6 20.5z" />
+      <path d="M9 8h6M9 11.5h6M9 15h3.5" />
+    </Icon>
+  ),
   Phone: (p: SVGProps<SVGSVGElement>) => (
     <Icon {...p}>
       <path d="M5 4h3.5l1.5 4-2 1.5a11 11 0 0 0 6.5 6.5L16 14l4 1.5V19a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z" />

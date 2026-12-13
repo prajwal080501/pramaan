@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ClientSheet from "./ClientSheet";
 import { useQuickCreate } from "./QuickCreate";
+import { GST_STATES, fmtDate, money, statusOf, type ClientBilling } from "@/lib/billing";
 import { EmptyRow, GroupedSection, Icons, InfoRow, Spinner, StatusDot, button } from "./ui";
 import {
   CLIENT_TYPE_LABEL,
@@ -22,7 +23,9 @@ import {
 export default function ClientView({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
-  const { newSpace } = useQuickCreate();
+  const { newSpace, newInvoice, recordPayment } = useQuickCreate();
+  const [billing, setBilling] = useState<ClientBilling | null>(null);
+  const [billingVersion, setBillingVersion] = useState(0);
   const [client, setClient] = useState<ClientDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -36,6 +39,16 @@ export default function ClientView({ params }: { params: Promise<{ id: string }>
       ignore = true;
     };
   }, [id]);
+
+  useEffect(() => {
+    let ignore = false;
+    api<ClientBilling>(`/billing/clients/${id}`)
+      .then((b) => !ignore && setBilling(b))
+      .catch(() => {});
+    return () => {
+      ignore = true;
+    };
+  }, [id, billingVersion]);
 
   if (missing) {
     return (
@@ -63,8 +76,11 @@ export default function ClientView({ params }: { params: Promise<{ id: string }>
     ["Email", client.email],
     ["Phone", client.phone],
     ["Address", client.address],
-    ["PAN / GSTIN / ID", client.taxId],
+    ...(org ? [["GSTIN", client.gstin] as [string, string | null]] : []),
+    ["PAN / ID", client.taxId],
+    ["State", client.stateCode ? (GST_STATES[client.stateCode] ?? client.stateCode) : null],
   ];
+  const ref = { id: client.id, name: client.name, type: client.type };
 
   return (
     <div className="mx-auto max-w-3xl animate-fade-in">
@@ -149,6 +165,56 @@ export default function ClientView({ params }: { params: Promise<{ id: string }>
                 <Icons.ChevronRight className="h-4 w-4 shrink-0 text-label-4" />
               </Link>
             ))
+          )}
+        </GroupedSection>
+
+        <GroupedSection
+          title="Billing"
+          action={
+            <span className="flex gap-4">
+              <button onClick={() => recordPayment(ref, () => setBillingVersion((v) => v + 1))} className="text-[15px] text-brand-600 hover:text-brand-800">
+                Record Payment
+              </button>
+              <button onClick={() => newInvoice(ref)} className="text-[15px] text-brand-600 hover:text-brand-800">
+                New Invoice
+              </button>
+            </span>
+          }
+          footer={billing?.usualDaysToPay != null ? `Usually pays ${billing.usualDaysToPay} days after the invoice date.` : undefined}
+        >
+          {!billing ? (
+            <EmptyRow>Loading…</EmptyRow>
+          ) : (
+            <>
+              <div className="grid grid-cols-3 divide-x divide-separator">
+                {[
+                  ["Outstanding", billing.outstanding, "text-label"],
+                  ["Overdue", billing.overdue, billing.overdue > 0 ? "text-sys-red" : "text-label"],
+                  ["Retainer", billing.retainer, "text-label"],
+                ].map(([label, v, tone]) => (
+                  <div key={label as string} className="px-4 py-3">
+                    <p className="text-[13px] text-label-2">{label}</p>
+                    <p className={`text-[17px] font-semibold tabular-nums ${tone}`}>{money(v as number)}</p>
+                  </div>
+                ))}
+              </div>
+              {billing.invoices.slice(0, 6).map((inv) => {
+                const st = statusOf(inv);
+                return (
+                  <Link key={inv.id} href={`/billing/invoices/${inv.id}`} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-black/[0.02]">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] text-label">{inv.number ?? "Draft"}</span>
+                      <span className="flex items-center gap-1.5 truncate text-[13px] text-label-2">
+                        <StatusDot tone={st.tone} /> {st.label}
+                        {inv.issueDate && <> · {fmtDate(inv.issueDate)}</>}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[15px] tabular-nums text-label-2">{money(inv.total)}</span>
+                    <Icons.ChevronRight className="h-4 w-4 shrink-0 text-label-4" />
+                  </Link>
+                );
+              })}
+            </>
           )}
         </GroupedSection>
 

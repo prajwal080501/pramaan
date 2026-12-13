@@ -9,6 +9,9 @@ export class ValidationError extends Error {}
 /** A referenced record does not exist or belongs to someone else: answer 404, never 403. */
 export class NotFoundError extends Error {}
 
+/** The request is valid but the record's state forbids it (e.g. editing an issued invoice): 409. */
+export class ConflictError extends Error {}
+
 type Body = Record<string, unknown>;
 
 export function str(body: Body, key: string, opts: { max?: number; required?: boolean } = {}) {

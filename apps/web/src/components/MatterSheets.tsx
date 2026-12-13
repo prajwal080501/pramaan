@@ -33,7 +33,7 @@ import {
 } from "@/lib/matter";
 
 /** One labelled row of a sheet form (label left, control right), iOS Settings style. */
-function FormRow({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
+export function FormRow({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
     <div className="flex min-h-11 items-center gap-4 px-4 py-1.5">
       <label htmlFor={htmlFor} className="w-28 shrink-0 text-[15px] text-label">
@@ -44,8 +44,8 @@ function FormRow({ label, htmlFor, children }: { label: string; htmlFor?: string
   );
 }
 
-const selectClass = `${rowInputClass} cursor-pointer appearance-none text-brand-600 [text-align-last:right]`;
-const textareaClass =
+export const selectClass = `${rowInputClass} cursor-pointer appearance-none text-brand-600 [text-align-last:right]`;
+export const textareaClass =
   "block w-full resize-none bg-transparent px-4 py-3 text-[15px] text-label placeholder:text-label-3 focus:outline-none";
 
 /** Source line for a suggestion: the quote it came from and where. */

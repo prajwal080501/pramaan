@@ -124,6 +124,11 @@ export async function clearSuggestionsFrom(tx: Tx, spaceId: string, documentIds:
   await tx.reminder.deleteMany({ where: { ...where, status: { in: ["suggested", "dismissed"] } } });
   await tx.party.updateMany({ where, data: unlink });
   await tx.reminder.updateMany({ where, data: unlink });
+  // Fee terms and receipts read from the document (lib/billing/fees.ts) follow the same rule.
+  await tx.feeItem.deleteMany({ where: { ...where, status: { in: ["suggested", "dismissed"] } } });
+  await tx.expense.deleteMany({ where: { ...where, status: { in: ["suggested", "dismissed"] } } });
+  await tx.feeItem.updateMany({ where, data: unlink });
+  await tx.expense.updateMany({ where, data: unlink });
 }
 
 /**
@@ -134,4 +139,6 @@ export async function dropSupersededSuggestions(tx: Tx, documentIds: string[]) {
   if (!documentIds.length) return;
   await tx.party.deleteMany({ where: { sourceDocumentId: { in: documentIds }, status: "suggested" } });
   await tx.reminder.deleteMany({ where: { sourceDocumentId: { in: documentIds }, status: "suggested" } });
+  await tx.feeItem.deleteMany({ where: { sourceDocumentId: { in: documentIds }, status: "suggested" } });
+  await tx.expense.deleteMany({ where: { sourceDocumentId: { in: documentIds }, status: "suggested" } });
 }

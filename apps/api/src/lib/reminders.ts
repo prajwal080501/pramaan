@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { escapeHtml, sendEmail } from "./email.js";
+import { markReadyFollowUps } from "./billing/followups.js";
+import { cleanIdempotencyKeys } from "../middleware/idempotency.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -177,10 +179,16 @@ let timer: NodeJS.Timeout | null = null;
 /** Check for due alerts every minute. Moves to a job queue (pg-boss) with the rest of background work. */
 export function startReminderScheduler(intervalMs = 60_000) {
   if (timer) return;
-  const tick = () =>
+  const tick = () => {
     runDueAlerts()
       .then((n) => n && console.log(`Sent ${n} reminder email(s)`))
       .catch((err) => console.error("Reminder scheduler failed:", err instanceof Error ? err.message : err));
+    // Invoice follow-ups are only marked ready here; the lawyer sends each one.
+    markReadyFollowUps()
+      .then((r) => r.ready && console.log(`${r.ready} invoice follow-up(s) ready to send`))
+      .catch((err) => console.error("Follow-up scheduler failed:", err instanceof Error ? err.message : err));
+    cleanIdempotencyKeys().catch(() => {});
+  };
   timer = setInterval(tick, intervalMs);
   timer.unref();
   void tick();

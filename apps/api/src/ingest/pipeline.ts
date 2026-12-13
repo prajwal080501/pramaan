@@ -5,6 +5,7 @@ import { embedTexts } from "../lib/embeddings.js";
 import { activateVersion } from "../lib/vectorStore.js";
 import { generateInsights } from "../lib/insights.js";
 import { storeSuggestions } from "../lib/suggestions.js";
+import { storeFeeSuggestions } from "../lib/billing/fees.js";
 import { chunkMarkdown, parsePdf, tableFacts, type RawChunk } from "../parser/index.js";
 
 /**
@@ -82,6 +83,17 @@ export async function indexDocument(documentId: string, docName: string, markdow
     });
     if (stored && (stored.parties || stored.dates)) {
       console.log(`Suggested ${stored.parties} part(ies) and ${stored.dates} date(s) from ${docName}`);
+    }
+  }
+
+  // Fee terms and receipts: rules over the chunks, no model call.
+  if (result.activated) {
+    const billing = await storeFeeSuggestions(documentId, chunks).catch((err) => {
+      console.warn(`Storing fee suggestions failed for ${docName}:`, err instanceof Error ? err.message : err);
+      return null;
+    });
+    if (billing && (billing.fees || billing.expenses)) {
+      console.log(`Suggested ${billing.fees} fee term(s) and ${billing.expenses} disbursement(s) from ${docName}`);
     }
   }
 

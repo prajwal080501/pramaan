@@ -19,6 +19,13 @@ import { REDACTED_ANSWER } from "../lib/citations.js";
 import { chunkMarkdown } from "../parser/index.js";
 import { runDueAlerts } from "../lib/reminders.js";
 import { storeSuggestions } from "../lib/suggestions.js";
+import { createHmac } from "node:crypto";
+import { amountInWords } from "../lib/billing/words.js";
+import { computeTotals } from "../lib/billing/tax.js";
+import { findFeesAndReceipts, storeFeeSuggestions } from "../lib/billing/fees.js";
+import { financialYear } from "../lib/billing/fy.js";
+import { receivablesSummary } from "../lib/billing/insight.js";
+import { markReadyFollowUps } from "../lib/billing/followups.js";
 
 const API = process.env.API_URL ?? "http://localhost:4000";
 const p = new PrismaClient();
@@ -433,6 +440,229 @@ try {
   check(
     delClient.unlinkedMatters === 1 && orphan !== null && orphan.clientId === null,
     "deleting a client unlinks its matter and keeps it"
+  );
+
+  // 12. Billing: fee terms from documents, unbilled work, invoices, GST, numbering, payments.
+  const bApi = (path: string, method = "GET", body?: unknown, as = cookie, headers: Record<string, string> = {}) =>
+    fetch(`${API}/api/billing${path}`, {
+      method,
+      headers: { cookie: as, ...headers, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  const json = async (r: Response | Promise<Response>) => (await r).json();
+
+  check(
+    amountInWords(1_234_567_800n) === "Rupees One Crore Twenty-Three Lakh Forty-Five Thousand Six Hundred Seventy-Eight Only" &&
+      amountInWords(150_050n) === "Rupees One Thousand Five Hundred and Fifty Paise Only",
+    "amount in words uses lakh and crore"
+  );
+  const tl = [{ amount: 1_000_000n, taxable: true }, { amount: 250_000n, taxable: false }];
+  const intra = computeTotals(tl, "forward", "27", "27");
+  const inter = computeTotals(tl, "forward", "27", "07");
+  const rcm = computeTotals(tl, "reverse_charge", "27", "27");
+  check(
+    intra.cgst === 90_000n && intra.sgst === 90_000n && intra.igst === 0n && inter.igst === 180_000n && inter.cgst === 0n &&
+      rcm.total === 1_250_000n && intra.total === 1_430_000n,
+    "GST: CGST+SGST within state, IGST across states, none under reverse charge, disbursements untaxed"
+  );
+
+  const letter =
+    `<!-- page: 1 -->\n\n# Engagement Letter\n\nOur professional fee for drafting the plaint shall be Rs. 50,000/-. ` +
+    `An appearance fee of ₹15,000 per effective hearing will be charged. A retainer of INR 1.5 lakh is payable in advance. ` +
+    `The claim is for damages of Rs. 25,00,000.\n\n<!-- page: 2 -->\n\n## Receipts\n\nCourt fee of Rs. 2,500 was paid on filing.`;
+  const extracted = findFeesAndReceipts(chunkMarkdown(letter));
+  const kinds = Object.fromEntries(extracted.fees.map((f) => [f.kind, f]));
+  check(
+    kinds.fixed?.amount === 5_000_000n && kinds.fixed.label === "Professional fee: drafting" &&
+      kinds.per_appearance?.amount === 1_500_000n && kinds.retainer?.amount === 15_000_000n && extracted.fees.length === 3 &&
+      extracted.expenses.length === 1 && extracted.expenses[0].amount === 250_000n && extracted.expenses[0].page === 2,
+    `fee terms and receipts are read from text without a model (got ${extracted.fees.length} fees, ${extracted.expenses.length} receipts)`
+  );
+
+  await bApi("/profile", "PUT", { firmName: "Check & Co.", stateCode: "27", gstRegistered: true, invoicePrefix: "tst", paymentTermsDays: 15, followUpDays: [-3, 0, 7] });
+  const badProfile = await bApi("/profile", "PUT", { gstin: "NOT-A-GSTIN" });
+  check(badProfile.status === 400, "billing profile: a malformed GSTIN is rejected");
+  const firmClient = await json(cApi("", "POST", { name: "Mehta Exports Pvt Ltd", type: "organisation", gstin: "27aapcm1234a1z5", email: "accounts@mehta.example" }));
+  check(firmClient.stateCode === "27" && firmClient.gstin === "27AAPCM1234A1Z5", "client GSTIN is normalised and gives the state");
+  await mApi("/matter", "PATCH", { clientId: firmClient.id });
+
+  const letterDoc = await p.document.create({
+    data: { name: "Engagement Letter.pdf", filePath: "uploads/x/none.pdf", spaceId: created.id, parseStatus: "done", contentHash: "eng-1" },
+  });
+  await storeFeeSuggestions(letterDoc.id, chunkMarkdown(letter));
+  type Fee = { id: string; kind: string; status: string; amount: number; sourcePage: number | null; sourceDocumentName: string | null };
+  let sb = await json(mApi("/billing"));
+  const sFees = sb.fees as Fee[];
+  check(
+    sFees.length === 3 && sFees.every((f) => f.status === "suggested" && f.sourceDocumentName === "Engagement Letter.pdf") &&
+      sb.unbilled.length === 0,
+    "fee suggestions wait for the user and bill nothing yet"
+  );
+  const perHearing = sFees.find((f) => f.kind === "per_appearance")!;
+  const fixedFee = sFees.find((f) => f.kind === "fixed")!;
+  const retainerFee = sFees.find((f) => f.kind === "retainer")!;
+  await mApi(`/billing/fees/${perHearing.id}/confirm`, "POST", {});
+  await mApi(`/billing/fees/${fixedFee.id}/confirm`, "POST", {});
+  const court = (sb.expenses as { id: string }[])[0];
+  await mApi(`/billing/expenses/${court.id}/confirm`, "POST", {});
+
+  const hearing = await json(mApi("/reminders", "POST", { title: "Hearing", kind: "hearing", dueAt: new Date(Date.now() - 86_400_000).toISOString() }));
+  await mApi(`/reminders/${hearing.id}/complete`, "POST");
+  const timeEntry = await json(mApi("/billing/time", "POST", { minutes: 90, description: "Reviewed the reply", rate: 4000 }));
+  sb = await json(mApi("/billing"));
+  const amounts = (sb.unbilled as { sourceType: string; amount: number }[]).map((u) => `${u.sourceType}:${u.amount}`).sort();
+  check(
+    amounts.join(",") === "expense:250000,fee:5000000,reminder:1500000,time:600000",
+    `unbilled work: fixed fee, completed hearing at the per-hearing fee, time, receipt (got ${amounts.join(",")})`
+  );
+
+  const draft = await json(bApi("/invoices", "POST", { spaceId: created.id, sources: "all" }));
+  check(
+    draft.status === "draft" && draft.lines.length === 4 && draft.taxMode === "reverse_charge" && draft.total === 7_350_000 &&
+      draft.client?.id === firmClient.id,
+    `draft from unbilled work: 4 lines, reverse charge for a business client, total ₹73,500 (got ${draft.total}, ${draft.taxMode})`
+  );
+  const again = await bApi("/invoices", "POST", { spaceId: created.id, sources: [{ type: "time", id: timeEntry.id }] });
+  const editBilled = await mApi(`/billing/time/${timeEntry.id}`, "PATCH", { minutes: 30 });
+  check(again.status === 409 && editBilled.status === 409, `billed work can't go on a second invoice or be edited (got ${again.status}, ${editBilled.status})`);
+
+  const fwd = await json(bApi(`/invoices/${draft.id}`, "PATCH", { taxMode: "forward" }));
+  const fwdInter = await json(bApi(`/invoices/${draft.id}`, "PATCH", { placeOfSupply: "07" }));
+  check(
+    fwd.cgst === 639_000 && fwd.sgst === 639_000 && fwd.total === 8_628_000 && fwdInter.igst === 1_278_000 && fwdInter.cgst === 0,
+    "forward GST on the draft: 9% + 9% in state, 18% IGST out of state, receipt not taxed"
+  );
+  await bApi(`/invoices/${draft.id}`, "PATCH", { placeOfSupply: "27" });
+
+  const fy = financialYear(new Date(), user.timezone ?? "Asia/Kolkata");
+  const issued = await json(bApi(`/invoices/${draft.id}/issue`, "POST"));
+  const patchIssued = await bApi(`/invoices/${draft.id}`, "PATCH", { notes: "x" });
+  const delIssued = await bApi(`/invoices/${draft.id}`, "DELETE");
+  check(
+    issued.number === `TST/${fy}/001` && issued.status === "issued" && issued.snapshot.client.name === "Mehta Exports Pvt Ltd" &&
+      patchIssued.status === 409 && delIssued.status === 409,
+    `issue numbers the invoice (${issued.number}) and freezes it: edit and delete are 409`
+  );
+
+  const drafts = await Promise.all(
+    Array.from({ length: 5 }, () => json(bApi("/invoices", "POST", { clientId: firmClient.id })))
+  );
+  await Promise.all(drafts.map((d) => bApi(`/invoices/${d.id}`, "PATCH", { lines: [{ description: "Consultation", rate: 5000 }] })));
+  const issuedAll = await Promise.all(drafts.map((d) => json(bApi(`/invoices/${d.id}/issue`, "POST"))));
+  const numbers = issuedAll.map((d) => d.number).sort();
+  check(
+    numbers.join(",") === [2, 3, 4, 5, 6].map((n) => `TST/${fy}/00${n}`).join(","),
+    `5 invoices issued at once get consecutive numbers (${numbers.join(", ")})`
+  );
+  const nextFy = await json(bApi("/invoices", "POST", { clientId: firmClient.id }));
+  await bApi(`/invoices/${nextFy.id}`, "PATCH", { issueDate: "2031-04-02", dueDate: "2031-04-20", lines: [{ description: "Opinion", rate: 1000 }] });
+  const nextIssued = await json(bApi(`/invoices/${nextFy.id}/issue`, "POST"));
+  check(nextIssued.number === "TST/2031-32/001", `each financial year has its own sequence (got ${nextIssued.number})`);
+
+  const voided = await json(bApi(`/invoices/${drafts[0].id}/void`, "POST", { reason: "Raised in error" }));
+  check(voided.status === "void" && voided.number === issuedAll[0].number && voided.balance === 0, "voiding keeps the number and clears the balance");
+
+  // Payments: a retainer, a partial payment, then the retainer settles the rest.
+  const retainerPay = await bApi("/payments", "POST", { clientId: firmClient.id, amount: 100000, date: "2026-12-01", method: "bank" }, cookie, { "Idempotency-Key": "ret-1" });
+  const retainerAgain = await bApi("/payments", "POST", { clientId: firmClient.id, amount: 100000, date: "2026-12-01", method: "bank" }, cookie, { "Idempotency-Key": "ret-1" });
+  const rp1 = await retainerPay.json();
+  const rp2 = await retainerAgain.json();
+  check(
+    rp1.payment.id === rp2.payment.id && (await p.payment.count({ where: { userId: user.id } })) === 1,
+    "a retried payment with the same Idempotency-Key is recorded once"
+  );
+  const partial = await json(bApi("/payments", "POST", { invoiceId: draft.id, amount: 30000, date: "2026-12-10", method: "upi" }));
+  check(partial.invoice.status === "partially_paid" && partial.invoice.amountPaid === 3_000_000, "a partial payment leaves the invoice partly paid");
+  const settled = await json(bApi(`/invoices/${draft.id}/apply-retainer`, "POST", {}));
+  check(
+    settled.status === "paid" && settled.balance === 0 && settled.retainerAvailable === 10_000_000 - 5_628_000,
+    `the retainer settles the balance and the rest stays as retainer (left ${settled.retainerAvailable})`
+  );
+
+  // Follow-ups: the scheduler only marks them ready; nothing is emailed without the lawyer.
+  const unpaid = drafts[1];
+  await markReadyFollowUps(new Date(Date.now() + 40 * 86_400_000));
+  const fus = await p.invoiceFollowUp.findMany({ where: { invoiceId: unpaid.id } });
+  const paidFus = await p.invoiceFollowUp.findMany({ where: { invoiceId: draft.id } });
+  check(
+    fus.length > 0 && fus.every((f) => f.status === "ready" && f.sentAt === null) && paidFus.every((f) => f.status === "skipped"),
+    "due follow-ups wait as ready (none sent); a paid invoice's follow-ups are skipped"
+  );
+  const preview = await json(bApi(`/follow-ups/${fus[0].id}/send?dryRun=1`, "POST"));
+  const stillReady = await p.invoiceFollowUp.findUnique({ where: { id: fus[0].id } });
+  check(
+    preview.sent === false && preview.email.to === "accounts@mehta.example" && preview.email.subject.includes("TST/") &&
+      stillReady?.status === "ready",
+    "follow-up preview shows the email and sends nothing"
+  );
+
+  const summary = await receivablesSummary(user.id, new Date(Date.now() + 40 * 86_400_000));
+  check(
+    summary.aging["1-30"] === 2_000_000n && summary.aging.current === 100_000n && summary.outstanding === 2_100_000n &&
+      summary.attention.length === 4,
+    `aging puts the 4 unpaid ₹5,000 invoices past due (outstanding ${summary.outstanding})`
+  );
+
+  const pdf = await bApi(`/invoices/${draft.id}/pdf`);
+  const pdfBytes = Buffer.from(await pdf.arrayBuffer());
+  check(pdf.headers.get("content-type") === "application/pdf" && pdfBytes.subarray(0, 4).toString() === "%PDF", "invoice PDF renders");
+
+  // Another user sees none of it, and can't bill someone else's matter or client.
+  const outsiderStatuses = [
+    (await bApi(`/invoices/${draft.id}`, "GET", undefined, intruderCookie)).status,
+    (await bApi(`/invoices/${unpaid.id}`, "PATCH", { notes: "x" }, intruderCookie)).status,
+    (await bApi(`/invoices/${draft.id}/pdf`, "GET", undefined, intruderCookie)).status,
+    (await bApi(`/invoices/${unpaid.id}/void`, "POST", {}, intruderCookie)).status,
+    (await bApi("/payments", "POST", { invoiceId: unpaid.id, amount: 1, date: "2026-12-10" }, intruderCookie)).status,
+    (await bApi("/invoices", "POST", { spaceId: created.id, sources: "all" }, intruderCookie)).status,
+    (await bApi("/invoices", "POST", { clientId: firmClient.id }, intruderCookie)).status,
+    (await bApi(`/follow-ups/${fus[0].id}/send`, "POST", undefined, intruderCookie)).status,
+    (await bApi(`/clients/${firmClient.id}`, "GET", undefined, intruderCookie)).status,
+    (await mApi("/billing", "GET", undefined, intruderCookie)).status,
+  ];
+  const intruderProfile = await json(bApi("/profile", "GET", undefined, intruderCookie));
+  const intruderInvoices = await json(bApi("/invoices", "GET", undefined, intruderCookie));
+  check(
+    outsiderStatuses.every((s) => s === 404) && intruderProfile.firmName === null && intruderInvoices.invoices.length === 0,
+    `billing of another user is 404 and never listed (got ${outsiderStatuses.join(",")})`
+  );
+
+  // Razorpay webhook: signature required; a replay records nothing new.
+  const hookSecret = "whsec_check";
+  await bApi("/profile", "PUT", { razorpayKeyId: "rzp_test_check", razorpayKeySecret: "secret", razorpayWebhookSecret: hookSecret });
+  const event = JSON.stringify({
+    event: "payment_link.paid",
+    payload: { payment_link: { entity: { reference_id: unpaid.id } }, payment: { entity: { id: "pay_check_1", amount: 500_000, created_at: 1_765_000_000 } } },
+  });
+  const hook = (sig: string) =>
+    fetch(`${API}/api/webhooks/razorpay/${user.id}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Razorpay-Signature": sig }, body: event });
+  const goodSig = createHmac("sha256", hookSecret).update(event).digest("hex");
+  const bad = await hook("0".repeat(64));
+  const ok1 = await json(hook(goodSig));
+  const ok2 = await json(hook(goodSig));
+  const paidByHook = await p.invoice.findUnique({ where: { id: unpaid.id } });
+  check(
+    bad.status === 400 && ok1.recorded === true && ok2.duplicate === true &&
+      (await p.payment.count({ where: { externalId: "pay_check_1" } })) === 1 && paidByHook?.status === "paid",
+    "Razorpay webhook: bad signature 400, payment recorded once, invoice paid"
+  );
+
+  // Deleting the document drops open fee suggestions and unlinks confirmed ones.
+  await mApi(`/documents/${letterDoc.id}`, "DELETE");
+  const retAfter = await p.feeItem.findUnique({ where: { id: retainerFee.id } });
+  const hearingFee = await p.feeItem.findUnique({ where: { id: perHearing.id } });
+  const courtAfter = await p.expense.findUnique({ where: { id: court.id } });
+  check(
+    retAfter === null && hearingFee?.status === "active" && hearingFee.sourceQuote === null && courtAfter?.sourceQuote === null,
+    "deleting the document removes its fee suggestions and clears quotes on confirmed ones"
+  );
+
+  // Issued invoices are records: deleting the client keeps them with their details.
+  await cApi(`/${firmClient.id}`, "DELETE");
+  const kept = await p.invoice.findUnique({ where: { id: draft.id } });
+  check(
+    kept !== null && kept.clientId === null && (kept.snapshot as { client: { name: string } }).client.name === "Mehta Exports Pvt Ltd",
+    "deleting a client keeps its issued invoices and their frozen details"
   );
 
   await p.user.delete({ where: { id: intruder.id } });

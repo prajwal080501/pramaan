@@ -6,13 +6,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Icons, SegmentedControl, panelClass } from "./ui";
 import MatterPanel from "./MatterPanel";
 import RemindersPanel from "./RemindersPanel";
+import BillingPanel from "./billing/BillingPanel";
 import DocumentPanel from "./DocumentPanel";
 import ChatPanel, { type ChatHandle } from "./ChatPanel";
 import PdfViewer from "./PdfViewer";
 import ChunkViewer from "./ChunkViewer";
 
-type Tab = "chat" | "matter" | "reminders";
-const TABS: Tab[] = ["chat", "matter", "reminders"];
+type Tab = "chat" | "matter" | "reminders" | "billing";
+const TABS: Tab[] = ["chat", "matter", "reminders", "billing"];
 
 interface SpaceSummary {
   id: string;
@@ -77,6 +78,7 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
                 </>
               ),
             },
+            { value: "billing", label: "Billing" },
           ]}
         />
       </SpaceHeader>
@@ -104,6 +106,7 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
         />
       )}
       {tab === "reminders" && <RemindersPanel spaceId={spaceId} onOpenSource={setViewingDoc} />}
+      {tab === "billing" && <BillingPanel spaceId={spaceId} onOpenSource={setViewingDoc} />}
 
       {viewingDoc && (
         <PdfViewer

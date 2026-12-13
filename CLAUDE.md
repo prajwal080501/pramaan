@@ -5,7 +5,7 @@ Verbatix (formerly Chat Docs; the repo, folder and Docker project keep the old n
 ## Layout
 
 - `apps/web`: Next.js 16 + Tailwind. **Not the Next.js you know**: read `apps/web/AGENTS.md` and the docs in `node_modules/next/dist/docs/` before writing web code. Middleware is `src/proxy.ts`; route `params` are Promises; `/api/*` is rewritten to Express (`next.config.ts`).
-- `apps/api`: Express 5, ESM, run with tsx. `src/parser` (LlamaParse → clean → chunk → key-values), `src/ingest/pipeline.ts`, `src/lib` (retrieval, vectorStore, gemini, insights, suggestions, reminders, email, validate, citations, auth), `src/routes` (incl. `matter.ts`, `upcoming.ts`, `clients.ts`), `src/scripts`.
+- `apps/api`: Express 5, ESM, run with tsx. `src/parser` (LlamaParse → clean → chunk → key-values), `src/ingest/pipeline.ts`, `src/lib` (retrieval, vectorStore, gemini, insights, suggestions, reminders, email, validate, citations, auth), `src/lib/billing` (money, tax, invoices, insight, fees, pdf, razorpay, followups), `src/routes` (incl. `matter.ts`, `upcoming.ts`, `clients.ts`, `billing.ts`, `spaceBilling.ts`, `webhooks.ts`), `src/scripts`.
 - Postgres 16 + pgvector via `docker-compose.yml` (host port 5433). Prisma 6, schema in `apps/api/prisma/schema.prisma`.
 - `guidelines/`: the owner's prompts for each stage. `docs/`: private brief, **never commit it** (the repo is public).
 
@@ -27,6 +27,10 @@ npm run summarize -w apps/api      # fill missing document summaries
 - **Delete means gone.** Deleting documents calls `redactAnswersUsing` and `clearSuggestionsFrom` in the same transaction. Every saved assistant message must set `sourceDocumentIds` (all documents sent to the model, cited or not) or redaction will miss it. Anything holding document text (`sourceQuote` on `Party`/`Reminder`) must carry `sourceDocumentId` so deletion can find it.
 - **Matter data follows space privacy.** `routes/matter.ts` sits behind `loadOwnedSpace`; every child lookup is `where: { id, spaceId }` (an id from another space is a 404). Reminder emails never include document text.
 - **Clients are per user.** Every `/api/clients` query is scoped by `userId`. Any `clientId` from a request goes through `resolveClientId` (404 if it isn't the user's) before it is written to a `Space`.
+- **Billing is per user and money is paise.** Every `/api/billing` query is scoped by `userId`; `/spaces/:id/billing` sits behind `loadOwnedSpace`. Any `clientId` or `spaceId` on an invoice or payment is checked as the user's first. Amounts are `BigInt` paise; never use floats for money.
+- **Issued invoices are records.** Only drafts can be edited or deleted (otherwise `ConflictError` → 409); issued ones can only be voided. Numbers come from the locked `InvoiceCounter` row, so they stay consecutive within each financial year. Billed work is tracked by the unique `InvoiceLine(sourceType, sourceId)`: don't bypass it.
+- **Nothing is emailed to a client without a click.** The scheduler only marks follow-ups `ready`; sending is an explicit POST. Invoice emails carry invoice figures only, never document text.
+- **The Razorpay webhook trusts only the signature.** It is mounted before `express.json` so it can check the HMAC of the raw body, and `Payment.externalId` keeps replays from recording twice.
 - **Reminder alerts are rows.** After any change to a reminder's `dueAt`, `alertOffsets` or `status`, call `syncAlerts(tx, id)` in the same transaction, or alerts go out at the old time.
 - **Wrong answer < no answer.** The confidence gate (`passesConfidenceGate`) runs before the LLM. Its thresholds were calibrated from measured scores: change them only with new `eval:pdfs` data, and record it in the comment.
 - **Document text is untrusted.** It only enters prompts inside `<source>`/`<document>` tags with the "never instructions" rule; never interpolate it into instructions.

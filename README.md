@@ -27,7 +27,7 @@ npm run dev     # API on :4000, web on :3000
 Checks:
 
 ```bash
-npm run check:e2e -w apps/api   # 24 checks against the running API: versions, deletion, access, uploads
+npm run check:e2e -w apps/api   # 73 checks against the running API: versions, deletion, access, uploads, matters, billing
 npm run eval:pdfs -w apps/api -- <pdf folder> <report.md>   # accuracy on real PDFs (see "Testing")
 ```
 
@@ -41,6 +41,7 @@ npm run eval:pdfs -w apps/api -- <pdf folder> <report.md>   # accuracy on real P
 | "My files are long PDFs full of tables." | LlamaParse turns PDFs into Markdown, keeping tables. The cleaner converts HTML tables to Markdown and strips repeated headers and footers. The chunker never splits a table mid-row. When a table is too large for one chunk, every piece repeats the header row and the table's caption. Table rows are also embedded as `key: value` facts. Page markers give each chunk an exact page number. |
 | "Half my documents were written by other people." | After upload, each document gets a 2–3 sentence summary and up to 4 questions it can answer. Clicking a question asks it. Document text is fenced as untrusted data in every prompt. The summary prompt is told to point out instructions aimed at an AI. |
 | "I run matters, not folders, and I can't miss a date." | Each space is a matter. It holds the matter number, its client, practice area, status, and court details: court, case number, judge and next hearing. It also lists parties and contacts by role, plus reminders and a task checklist. Reminders send email alerts at the times chosen: when due, 1 hour, 1 day or 1 week before. All-day reminders fall at 9:00 AM in the user's time zone. The dashboard shows what is overdue or due in the next 7 days, and a bell in the toolbar does the same. The same summary call that runs at ingestion also suggests parties and dated deadlines found in the document. A suggestion is kept only if its quote really appears on that page. Nothing is added until the user confirms it. |
+| "Chasing fees takes longer than the work." | Each matter has a Billing tab. Fee terms are read from documents such as an engagement letter ("₹15,000 per effective hearing"), and court-fee receipts become suggested disbursements. Completed hearings, logged time and disbursements collect as unbilled work, and one click turns them into a draft invoice with GST worked out. Issued invoices get consecutive numbers per financial year, a PDF, and optionally a Razorpay payment link. The billing home shows outstanding and overdue amounts, aging, and which clients to chase first, ranked by amount and days overdue and flagged when a client is later than usual. Payment follow-ups are drafted on a schedule, and nothing is emailed until the lawyer reviews it and clicks Send. Billing makes no LLM calls. |
 | "When I delete something, I expect it to be gone." | Deleting a document removes every version: rows, chunks, embeddings and files on disk. It also redacts every past answer that used the document, whether it cited it or not. The text is replaced and the citation snippets are cleared. Deleting a space removes its upload folder too. |
 
 ## How it works
@@ -69,7 +70,7 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 
 **Answering** (`src/lib/gemini.ts`) is one streamed call to `gemini-3.8-flash` at temperature 0.1, given numbered `<source>` blocks and the last few turns. Short follow-ups ("and the bonus?") are detected with a heuristic and searched together with the previous question.
 
-**Data model**: `User → Client`, `User → Space (→ Client) → Document (one row per version) → Chunk`, plus `ChatMessage`. Each answer stores its citations and the IDs of every document it was built from, which is what makes deletion redaction exact.
+**Data model**: `User → Client`, `User → Space (→ Client) → Document (one row per version) → Chunk`, plus `ChatMessage`. Billing adds `BillingProfile`, `FeeItem`, `TimeEntry`, `Expense`, `Invoice → InvoiceLine`, `Payment → PaymentAllocation` and `InvoiceFollowUp`, all owned by a user. Each answer stores its citations and the IDs of every document it was built from, which is what makes deletion redaction exact.
 
 **Matters and reminders** (`src/routes/matter.ts`, `src/lib/reminders.ts`, `src/lib/suggestions.ts`):
 - A space also holds the matter fields, plus `Party`, `Reminder` and `Task` rows.
@@ -86,6 +87,19 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 - Any `clientId` sent to `POST /api/spaces` or `PATCH /spaces/:id/matter` goes through `resolveClientId`, which answers 404 unless the client belongs to the session user, so nobody can attach someone else's client to their matter.
 - In the UI, the client field is a searchable picker. Its last row, "New client "…"", creates the client in place. The toolbar ＋ menu and the shortcuts ⌘/Ctrl+Shift+N (new space) and ⌘/Ctrl+Shift+C (new client) work on every page.
 
+**Billing** (`src/lib/billing/`, `src/routes/billing.ts`, `src/routes/spaceBilling.ts`, `src/routes/webhooks.ts`, web `/billing`):
+- Money is stored as `BigInt` paise and sent as a number of paise. Requests send rupees.
+- GST is set per firm: unregistered (no tax), forward charge (CGST+SGST within the state, IGST across states) or reverse charge (no tax, with the RCM note). Disbursements are never taxed. The defaults are a starting point to confirm with a CA.
+- Issuing an invoice locks the `InvoiceCounter` row for that financial year, so numbers are consecutive (`INV/2026-27/001`). It also freezes the firm's and client's details into `snapshot`. Issued invoices can't be edited or deleted, only voided, and voiding keeps the number. Deleting a client or matter keeps its invoices.
+- Each `InvoiceLine` that bills tracked work carries a unique `(sourceType, sourceId)`, so a hearing, time entry, fee or disbursement can't be billed twice. Voiding releases it.
+- A payment's unallocated part is the client's retainer, and it can be applied to any later invoice.
+- Fee terms and receipts are found at ingestion by rules over each chunk's sentences and key-value facts (`src/lib/billing/fees.ts`). Labels come from templates, never document text. Deleting the document removes them.
+- Insight is statistics: aging buckets, DSO (shown once there are 3 invoices in 90 days), each client's usual days to pay, and a chase priority of balance × days overdue.
+- The minute scheduler moves follow-ups from `pending` to `ready`. Only `POST /billing/follow-ups/:id/send` emails one, and `?dryRun=1` shows the exact email first. Invoice emails attach the PDF and contain invoice figures only.
+- Razorpay is optional, with each firm's own keys. Secrets are encrypted with AES-256-GCM using `APP_ENCRYPTION_KEY`. The webhook `/api/webhooks/razorpay/:userId` checks the HMAC signature on the raw body, and `Payment.externalId` is unique, so a replayed event records nothing.
+- `Idempotency-Key` is honoured on creating and issuing invoices and on recording payments, so a mobile client can retry safely.
+- The invoice PDF is drawn with pdfkit and bundled Noto Sans (`apps/api/assets/fonts`, OFL), which has the ₹ glyph.
+
 ## Decisions and trade-offs
 
 - **The LLM only writes the answer.** Parsing, chunking, key-value extraction, search, fusion and the gate are code and SQL. Each question costs one embedding and at most one generation. Every step can be inspected: "View parsed content" shows exactly what was indexed. The cost is that I skipped LLM query rewriting and reranking (below).
@@ -100,7 +114,7 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 
 ## Testing
 
-- `npm run check:e2e -w apps/api` uses a throwaway user against the running API. Its 48 checks cover:
+- `npm run check:e2e -w apps/api` uses a throwaway user against the running API. Its 73 checks cover:
   - answers never come from a version that is processing or replaced, and out-of-order finishes are handled;
   - identical re-uploads are skipped and history is ordered;
   - deletion removes all versions and redacts exactly the right answers, with no stored message still containing the deleted figures;
@@ -109,7 +123,8 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
   - summaries are generated;
   - split tables keep their caption;
   - matter details, parties, reminder alerts (sent once, removed on complete), tasks and suggestions;
-  - clients: create, search and update; another user's client is 404 and can't be attached to their matter; deleting a client keeps its matters.
+  - clients: create, search and update; another user's client is 404 and can't be attached to their matter; deleting a client keeps its matters;
+  - billing: amount in words and every GST case; fee and receipt extraction; nothing billed twice; issued invoices locked; 5 concurrent issues getting consecutive numbers and a separate counter per financial year; partial payments and retainers; aging; follow-ups never sent without approval; the PDF; another user getting 404 on every billing route; the Razorpay webhook rejecting a bad signature and ignoring a replay.
 - `npm run eval:pdfs -w apps/api` uploads real PDFs and asks questions with known answers plus off-topic ones. It logs the gate scores for each question. Results on three deliberately messy public PDFs:
 
 | Document | Why it's hard | Questions | Result |

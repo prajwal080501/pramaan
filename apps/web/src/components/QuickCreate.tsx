@@ -6,14 +6,21 @@ import { usePathname, useRouter } from "next/navigation";
 import { Icons, btnIcon } from "./ui";
 import CreateSpaceModal from "./CreateSpaceModal";
 import ClientSheet from "./ClientSheet";
+import { PaymentSheet } from "./billing/BillingSheets";
+import { api } from "@/lib/matter";
 import type { ClientRef } from "@/lib/matter";
 
 interface QuickCreate {
   newSpace: (client?: ClientRef | null) => void;
   newClient: () => void;
+  /** Create an empty draft invoice (optionally for a client) and open it. */
+  newInvoice: (client?: ClientRef | null) => void;
+  /** Record money received; without an invoice it is the client's retainer. */
+  recordPayment: (client?: ClientRef | null, onSaved?: () => void) => void;
 }
 
-const Ctx = createContext<QuickCreate>({ newSpace: () => {}, newClient: () => {} });
+const noop = () => {};
+const Ctx = createContext<QuickCreate>({ newSpace: noop, newClient: noop, newInvoice: noop, recordPayment: noop });
 export const useQuickCreate = () => useContext(Ctx);
 
 /** Shortcut label for the current platform, e.g. "⇧⌘N" or "Ctrl+Shift+N". */
@@ -21,33 +28,54 @@ export function shortcutLabel(key: string, mac: boolean) {
   return mac ? `⇧⌘${key}` : `Ctrl+Shift+${key}`;
 }
 
+/** Create an empty draft invoice and open it; the editor picks the client and lines. */
+async function openNewInvoice(router: ReturnType<typeof useRouter>, c: ClientRef | null) {
+  try {
+    const inv = await api<{ id: string }>("/billing/invoices", { method: "POST", body: { clientId: c?.id ?? null } });
+    router.push(`/billing/invoices/${inv.id}`);
+  } catch {
+    router.push("/billing");
+  }
+}
+
 /**
  * New Space and New Client sheets, openable from anywhere: the toolbar ＋ menu, page buttons,
- * and the shortcuts ⌘/Ctrl+Shift+N (space) and ⌘/Ctrl+Shift+C (client). After creating,
+ * and the shortcuts ⌘/Ctrl+Shift+N (space), ⌘/Ctrl+Shift+C (client) and ⌘/Ctrl+Shift+I (invoice). After creating,
  * it opens the new record, so no page has to know about the other.
  */
 export function QuickCreateProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [space, setSpace] = useState<{ client: ClientRef | null } | null>(null);
   const [client, setClient] = useState(false);
+  const [payment, setPayment] = useState<{ client: ClientRef | null; onSaved?: () => void } | null>(null);
+
+  const newInvoice = (c: ClientRef | null = null) => openNewInvoice(router, c);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k !== "n" && k !== "c") return;
+      if (k !== "n" && k !== "c" && k !== "i") return;
       // Don't stack a second sheet on an open one.
       if (document.querySelector('[role="dialog"]')) return;
       e.preventDefault();
       if (k === "n") setSpace({ client: null });
-      else setClient(true);
+      else if (k === "c") setClient(true);
+      else void openNewInvoice(router, null);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [router]);
 
   return (
-    <Ctx.Provider value={{ newSpace: (c = null) => setSpace({ client: c }), newClient: () => setClient(true) }}>
+    <Ctx.Provider
+      value={{
+        newSpace: (c = null) => setSpace({ client: c }),
+        newClient: () => setClient(true),
+        newInvoice: (c = null) => void newInvoice(c),
+        recordPayment: (c = null, onSaved) => setPayment({ client: c, onSaved }),
+      }}
+    >
       {children}
       {space && (
         <CreateSpaceModal
@@ -68,6 +96,17 @@ export function QuickCreateProvider({ children }: { children: ReactNode }) {
           }}
         />
       )}
+      {payment && (
+        <PaymentSheet
+          client={payment.client}
+          onClose={() => setPayment(null)}
+          onSaved={() => {
+            payment.onSaved?.();
+            setPayment(null);
+            router.refresh();
+          }}
+        />
+      )}
     </Ctx.Provider>
   );
 }
@@ -84,7 +123,7 @@ export function useIsMac() {
 
 /** Toolbar ＋ button with a small menu: New Space, New Client. */
 export function NewMenu() {
-  const { newSpace, newClient } = useQuickCreate();
+  const { newSpace, newClient, newInvoice, recordPayment } = useQuickCreate();
   const mac = useIsMac();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -118,6 +157,8 @@ export function NewMenu() {
   const items = [
     { label: "New Space", key: "N", icon: <Icons.Layers className="h-4 w-4" />, run: () => newSpace() },
     { label: "New Client", key: "C", icon: <Icons.Person className="h-4 w-4" />, run: newClient },
+    { label: "New Invoice", key: "I", icon: <Icons.Receipt className="h-4 w-4" />, run: () => newInvoice() },
+    { label: "Record Payment", key: "", icon: <Icons.Check className="h-4 w-4" />, run: () => recordPayment() },
   ];
 
   return (
@@ -151,7 +192,7 @@ export function NewMenu() {
             >
               {it.icon}
               <span className="flex-1">{it.label}</span>
-              <kbd className="font-sans text-[12px] text-label-3">{shortcutLabel(it.key, mac)}</kbd>
+              {it.key && <kbd className="font-sans text-[12px] text-label-3">{shortcutLabel(it.key, mac)}</kbd>}
             </button>
           ))}
         </div>
@@ -163,19 +204,24 @@ export function NewMenu() {
 /** Spaces · Clients switcher for the toolbar. */
 export function SectionSwitcher() {
   const pathname = usePathname();
-  const inClients = pathname.startsWith("/clients");
+  const section = pathname.startsWith("/clients") ? "clients" : pathname.startsWith("/billing") ? "billing" : "spaces";
   const tab = (active: boolean) =>
     `rounded-[7px] px-3 py-1 text-[13px] font-medium transition-colors ${
       active ? "bg-white text-label shadow-[0_1px_2px_rgb(0_0_0/0.1),0_0_0_0.5px_rgb(0_0_0/0.04)]" : "text-label-2 hover:text-label"
     }`;
   return (
     <nav aria-label="Sections" className="flex rounded-[9px] bg-fill p-0.5">
-      <Link href="/dashboard" className={tab(!inClients)} aria-current={!inClients ? "page" : undefined}>
-        Spaces
-      </Link>
-      <Link href="/clients" className={tab(inClients)} aria-current={inClients ? "page" : undefined}>
-        Clients
-      </Link>
+      {(
+        [
+          ["spaces", "/dashboard", "Spaces"],
+          ["clients", "/clients", "Clients"],
+          ["billing", "/billing", "Billing"],
+        ] as const
+      ).map(([key, href, label]) => (
+        <Link key={key} href={href} className={tab(section === key)} aria-current={section === key ? "page" : undefined}>
+          {label}
+        </Link>
+      ))}
     </nav>
   );
 }

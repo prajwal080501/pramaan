@@ -2,7 +2,8 @@ import { Router, type Request, type Response, type NextFunction, type RequestHan
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/requireAuth.js";
-import { NotFoundError, ValidationError, defined, email, oneOf, phone, str } from "../lib/validate.js";
+import { GSTIN_RE, GST_STATES } from "../lib/billing/tax.js";
+import { ConflictError, NotFoundError, ValidationError, defined, email, oneOf, phone, str } from "../lib/validate.js";
 
 /**
  * A user's clients. Every query is scoped by userId; a client of another user is a 404.
@@ -21,6 +22,7 @@ export const handle =
     } catch (err) {
       if (err instanceof ValidationError) res.status(400).json({ error: err.message });
       else if (err instanceof NotFoundError) res.status(404).json({ error: err.message });
+      else if (err instanceof ConflictError) res.status(409).json({ error: err.message });
       else next(err);
     }
   };
@@ -39,7 +41,14 @@ export async function resolveClientId(userId: string, raw: unknown): Promise<str
 }
 
 function clientFields(b: Record<string, unknown>, creating: boolean) {
+  const gstin = str({ g: typeof b.gstin === "string" ? b.gstin.trim().toUpperCase() : b.gstin }, "g", { max: 15 });
+  if (gstin && !GSTIN_RE.test(gstin)) throw new ValidationError("GSTIN doesn't look right (15 characters, e.g. 27ABCDE1234F1Z5)");
+  let stateCode = str(b, "stateCode", { max: 2 });
+  if (stateCode && !GST_STATES[stateCode]) throw new ValidationError("Unknown state code");
+  if (gstin && !stateCode) stateCode = gstin.slice(0, 2);
   return defined({
+    gstin,
+    stateCode,
     type: oneOf(b, "type", CLIENT_TYPES),
     name: str(b, "name", { max: 160, required: creating }) ?? undefined,
     contactPerson: str(b, "contactPerson", { max: 160 }),

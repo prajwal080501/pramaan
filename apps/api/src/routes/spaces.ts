@@ -6,6 +6,7 @@ import { requireAuth } from "../middleware/requireAuth.js";
 import { documentsRouter } from "./documents.js";
 import { chatRouter } from "./chat.js";
 import { matterRouter, partiesRouter, remindersRouter, tasksRouter } from "./matter.js";
+import { spaceBillingRouter } from "./spaceBilling.js";
 import { NotFoundError, str } from "../lib/validate.js";
 import { resolveClientId } from "./clients.js";
 
@@ -110,6 +111,7 @@ spacesRouter.delete("/:id", loadOwnedSpace, async (req: Request<{ id: string }>,
 spacesRouter.use("/:id/documents", loadOwnedSpace, documentsRouter);
 spacesRouter.use("/:id/chat", loadOwnedSpace, chatRouter);
 spacesRouter.use("/:id/matter", loadOwnedSpace, matterRouter);
+spacesRouter.use("/:id/billing", loadOwnedSpace, spaceBillingRouter);
 spacesRouter.use("/:id/parties", loadOwnedSpace, partiesRouter);
 spacesRouter.use("/:id/reminders", loadOwnedSpace, remindersRouter);
 spacesRouter.use("/:id/tasks", loadOwnedSpace, tasksRouter);

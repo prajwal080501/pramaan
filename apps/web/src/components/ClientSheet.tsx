@@ -17,6 +17,7 @@ import {
   useConfirm,
 } from "./ui";
 import { CLIENT_TYPE_LABEL, api, type Client, type ClientType } from "@/lib/matter";
+import { GST_STATES, STATE_OPTIONS } from "@/lib/billing";
 
 function Row({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
   return (
@@ -57,6 +58,8 @@ export default function ClientSheet({
     phone: client?.phone ?? "",
     address: client?.address ?? "",
     taxId: client?.taxId ?? "",
+    gstin: client?.gstin ?? "",
+    stateCode: client?.stateCode ?? "",
     notes: client?.notes ?? "",
   });
   const [more, setMore] = useState(!!client);
@@ -150,8 +153,35 @@ export default function ClientSheet({
                 <Row label="Address" htmlFor="c-address">
                   <input id="c-address" value={form.address} onChange={set("address")} placeholder="Optional" className={rowInputClass} />
                 </Row>
-                <Row label={org ? "GSTIN / PAN" : "PAN / ID"} htmlFor="c-tax">
+              </GroupedSection>
+              <GroupedSection className="mt-5" title="Billing" footer="The state decides CGST + SGST or IGST. A GSTIN fills it in.">
+                {org && (
+                  <Row label="GSTIN" htmlFor="c-gstin">
+                    <input
+                      id="c-gstin"
+                      value={form.gstin}
+                      onChange={(e) => {
+                        const g = e.target.value.toUpperCase();
+                        setForm((f) => ({ ...f, gstin: g, stateCode: /^\d{2}/.test(g) && GST_STATES[g.slice(0, 2)] ? g.slice(0, 2) : f.stateCode }));
+                      }}
+                      placeholder="27ABCDE1234F1Z5"
+                      maxLength={15}
+                      className={`${rowInputClass} uppercase`}
+                    />
+                  </Row>
+                )}
+                <Row label="PAN / ID" htmlFor="c-tax">
                   <input id="c-tax" value={form.taxId} onChange={set("taxId")} placeholder="Optional" maxLength={40} className={`${rowInputClass} uppercase`} />
+                </Row>
+                <Row label="State" htmlFor="c-state">
+                  <select id="c-state" value={form.stateCode} onChange={set("stateCode")} className={`${rowInputClass} cursor-pointer appearance-none text-brand-600 [text-align-last:right]`}>
+                    <option value="">Choose</option>
+                    {STATE_OPTIONS.map(([code, name]) => (
+                      <option key={code} value={code}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
                 </Row>
               </GroupedSection>
               <GroupedSection className="mt-5" title="Notes">
