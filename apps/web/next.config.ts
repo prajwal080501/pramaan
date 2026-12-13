@@ -5,7 +5,9 @@ import type { NextConfig } from "next";
 // Single .env lives at the repo root, shared by web and api.
 loadEnvConfig(path.resolve(process.cwd(), "../.."));
 
-const API_URL = process.env.API_URL ?? "http://localhost:4000";
+// A trailing slash would make "//api/..." upstream, which Vercel 308s back to
+// "/api/..." on the web domain: an endless redirect loop.
+const API_URL = (process.env.API_URL ?? "http://localhost:4000").trim().replace(/\/+$/, "");
 
 const nextConfig: NextConfig = {
   env: {
