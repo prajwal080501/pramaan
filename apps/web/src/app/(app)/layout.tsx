@@ -41,7 +41,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   <span className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-gradient-to-b from-[#2e8fff] to-brand-600 text-white shadow-[0_1px_3px_rgb(0_113_227/0.35)]">
                     <Icons.Logo className="h-4 w-4" />
                   </span>
-                  <span className="hidden sm:inline">Verbatix</span>
+                  <span className="hidden sm:inline">Pramaan</span>
                 </Link>
                 {user?.firm && <SectionSwitcher />}
               </div>

@@ -179,7 +179,7 @@ function reminderEmail(r: ReminderWithSpace, now: Date) {
   const kind = r.kind === "hearing" ? "Hearing" : r.kind === "followup" ? "Follow-up" : r.kind === "deadline" ? "Deadline" : "Reminder";
 
   const subject = `${overdue ? "Overdue" : kind}: ${r.title} · ${matter}`;
-  const text = `${kind}: ${r.title}\nMatter: ${matter}\nDue: ${when}\n\nOpen in Verbatix: ${link}\n`;
+  const text = `${kind}: ${r.title}\nMatter: ${matter}\nDue: ${when}\n\nOpen in Pramaan: ${link}\n`;
   const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:15px;color:#1d1d1f">
 <p style="margin:0 0 4px;color:#6e6e73;font-size:13px">${escapeHtml(kind)} · ${escapeHtml(matter)}</p>
 <h2 style="margin:0 0 8px;font-size:20px">${escapeHtml(r.title)}</h2>

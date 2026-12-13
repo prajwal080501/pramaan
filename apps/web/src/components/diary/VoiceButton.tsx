@@ -133,7 +133,7 @@ export function VoiceButton({
       const ok = await confirm({
         title: "Use your browser's speech service?",
         message:
-          "This browser can't turn speech into text on the device. If you allow it, your voice is sent to the browser maker's speech service (Google for Chrome, Apple for Safari) and only the text comes to Verbatix. You can type instead.",
+          "This browser can't turn speech into text on the device. If you allow it, your voice is sent to the browser maker's speech service (Google for Chrome, Apple for Safari) and only the text comes to Pramaan. You can type instead.",
         confirmLabel: "Allow",
       });
       if (!ok) {

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Verbatix (formerly Chat Docs; the repo, folder and Docker project keep the old name, and renaming the Compose project would orphan the `chat-docs_pgdata` volume). Users upload PDFs to private spaces and ask questions; answers must cite pages or say "not found". See README.md for the product and architecture.
+Pramaan (formerly Verbatix and Chat Docs; the repo, folder and Docker project keep the old names, as do internal `verbatix.*` storage keys and the EAS slug `verbatix`, and renaming the Compose project would orphan the `chat-docs_pgdata` volume). Users upload PDFs to private spaces and ask questions; answers must cite pages or say "not found". See README.md for the product and architecture.
 
 ## Layout
 

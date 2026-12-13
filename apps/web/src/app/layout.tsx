@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Verbatix",
+  title: "Pramaan",
   description: "Ask your documents. Every answer quotes and cites the page it came from.",
 };
 

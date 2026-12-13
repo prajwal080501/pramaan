@@ -74,10 +74,10 @@ async function sendInvite(invitationId: string, token: string, inviterName: stri
   const inv = await prisma.invitation.findUniqueOrThrow({ where: { id: invitationId }, include: { firm: { select: { name: true } } } });
   const link = `${appUrl()}/invite/${token}`;
   const role = ROLE_LABEL[inv.role as Role] ?? inv.role;
-  const subject = `${inviterName} invited you to ${inv.firm.name} on Verbatix`;
-  const text = `${inviterName} invited you to join ${inv.firm.name} on Verbatix as ${role}.\n\nAccept: ${link}\n\nThe link works once and expires in ${INVITE_DAYS} days.\n`;
+  const subject = `${inviterName} invited you to ${inv.firm.name} on Pramaan`;
+  const text = `${inviterName} invited you to join ${inv.firm.name} on Pramaan as ${role}.\n\nAccept: ${link}\n\nThe link works once and expires in ${INVITE_DAYS} days.\n`;
   const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:15px;color:#1d1d1f">
-<p>${escapeHtml(inviterName)} invited you to join <strong>${escapeHtml(inv.firm.name)}</strong> on Verbatix as ${escapeHtml(role)}.</p>
+<p>${escapeHtml(inviterName)} invited you to join <strong>${escapeHtml(inv.firm.name)}</strong> on Pramaan as ${escapeHtml(role)}.</p>
 <p><a href="${escapeHtml(link)}" style="display:inline-block;background:#0071e3;color:#fff;text-decoration:none;padding:9px 18px;border-radius:980px">Accept invitation</a></p>
 <p style="color:#6e6e73;font-size:13px">The link works once and expires in ${INVITE_DAYS} days.</p>
 </div>`;

@@ -5,10 +5,12 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Empty, ErrorText, Icon, Loading } from "@/components/ui";
 import { api } from "@/lib/api";
 import { timeOf } from "@/lib/dates";
+import { useCan } from "@/lib/session";
 import { c, radius, type } from "@/lib/theme";
 import type { Matter } from "@/lib/types";
 
 export default function Matters() {
+  const canCreate = useCan("matters");
   const [matters, setMatters] = useState<Matter[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -68,7 +70,14 @@ export default function Matters() {
         }
         ListHeaderComponent={
           <View style={{ gap: 12, marginBottom: 4 }}>
-            <Text style={type.title}>Matters</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <Text style={type.title}>Matters</Text>
+              {canCreate ? (
+                <Pressable onPress={() => router.push("/matter/new")} style={s.add} accessibilityLabel="New matter">
+                  <Icon name="add" color="#fff" size={22} />
+                </Pressable>
+              ) : null}
+            </View>
             <View style={s.search}>
               <Icon name="search" color={c.label3} size={18} />
               <TextInput
@@ -88,7 +97,7 @@ export default function Matters() {
             <Empty
               icon="folder_open"
               title={query ? "No matching matters" : "No matters yet"}
-              text={query ? "Try another name or number." : "Create matters on the web; they show up here."}
+              text={query ? "Try another name or number." : "Tap + to open your first matter."}
             />
           ) : undefined
         }
@@ -123,6 +132,7 @@ export default function Matters() {
 }
 
 const s = StyleSheet.create({
+  add: { width: 40, height: 40, borderRadius: 20, backgroundColor: c.brand, alignItems: "center", justifyContent: "center" },
   search: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: c.card, borderRadius: radius.md, paddingHorizontal: 12 },
   item: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: c.card, borderRadius: radius.lg, padding: 16, overflow: "hidden" },
 });

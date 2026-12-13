@@ -1,4 +1,4 @@
-# Verbatix
+# Pramaan
 
 *Formerly "Chat Docs". The repo and Docker project keep the old name.*
 
@@ -52,7 +52,7 @@ What changes on Vercel, and why:
 
 ## Android app
 
-`apps/mobile` is an Expo (SDK 58) app for the work done away from the desk: today's court board with one-tap hearing outcomes, Quick Capture, matters, asking questions with page citations, and adding PDFs from the phone. Billing, clients and team stay on the web.
+`apps/mobile` is an Expo (SDK 58) app with the same features as the web app: today's court board with one-tap hearing outcomes and the day-sheet PDF, Quick Capture, matters (create, details, reminders, tasks, parties), asking questions with page citations, adding PDFs from the phone, clients, billing (timer, time, expenses, fees, invoices, payments, invoice PDFs), and team invitations. Screens follow the user's role, as on the web.
 
 ```bash
 cd apps/mobile && npm install

@@ -25,10 +25,12 @@ function Icon({ children, ...props }: SVGProps<SVGSVGElement> & { children: Reac
 
 export const Icons = {
   Logo: (p: SVGProps<SVGSVGElement>) => (
-    <Icon {...p}>
-      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-      <path d="M14 3v5h5" />
-      <path d="M9 13h6M9 17h4" />
+    // Pramaan: a "P" whose bowl holds a check (pramaan = proof).
+    <Icon strokeWidth={2.8} {...p}>
+      <g transform="translate(-0.9 0)">
+        <path d="M8 20V4.6h4.6a5.2 5.2 0 0 1 0 10.4H8" />
+        <path d="M11.25 10.05l1.35 1.35 2.45-2.65" strokeWidth={1.85} />
+      </g>
     </Icon>
   ),
   Upload: (p: SVGProps<SVGSVGElement>) => (

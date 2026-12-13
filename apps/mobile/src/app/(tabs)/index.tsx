@@ -5,6 +5,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { OutcomeSheet } from "@/components/OutcomeSheet";
 import { Card, Chip, Empty, ErrorText, Icon, Loading, SectionTitle } from "@/components/ui";
 import { api } from "@/lib/api";
+import { openPdf } from "@/lib/pdf";
 import { addDays, dayLabel, relativeDay, timeOf } from "@/lib/dates";
 import { useCan, useSession } from "@/lib/session";
 import { c, radius, type } from "@/lib/theme";
@@ -82,6 +83,7 @@ export default function Today() {
             <RoundButton icon="chevron_left" label="Previous day" onPress={() => setDay(addDays(shown, -1))} />
             {!isToday ? <RoundButton icon="today" label="Back to today" onPress={() => setDay(null)} /> : null}
             <RoundButton icon="chevron_right" label="Next day" onPress={() => setDay(addDays(shown, 1))} />
+            <RoundButton icon="picture_as_pdf" label="Day sheet PDF" onPress={() => openPdf(`/diary/${shown}/pdf`, `Diary ${shown}`).catch((e) => setError(e instanceof Error ? e.message : "Could not open the PDF"))} />
           </View>
         </View>
         {shown ? <Text style={type.small}>{dayLabel(shown, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</Text> : null}
@@ -173,7 +175,7 @@ export default function Today() {
   );
 }
 
-function RoundButton({ icon, label, onPress }: { icon: "chevron_left" | "chevron_right" | "today"; label: string; onPress: () => void }) {
+function RoundButton({ icon, label, onPress }: { icon: "chevron_left" | "chevron_right" | "today" | "picture_as_pdf"; label: string; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={s.round} hitSlop={6}>
       <Icon name={icon} color={c.brand} />

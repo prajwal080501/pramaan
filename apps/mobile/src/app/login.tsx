@@ -1,8 +1,8 @@
 import { Link } from "expo-router";
 import { useState } from "react";
-import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Button, ErrorText, Field, Icon } from "@/components/ui";
+import { Button, ErrorText, Field } from "@/components/ui";
 import { useSession } from "@/lib/session";
 import { c, type } from "@/lib/theme";
 
@@ -29,10 +29,8 @@ export default function Login() {
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="height">
         <ScrollView contentContainerStyle={s.wrap} keyboardShouldPersistTaps="handled">
-          <View style={s.logo}>
-            <Icon name="gavel" size={30} color="#fff" />
-          </View>
-          <Text style={[type.title, { textAlign: "center" }]}>Verbatix</Text>
+          <Image source={require("../../assets/splash-icon.png")} style={s.logo} accessibilityLabel="Pramaan" />
+          <Text style={[type.title, { textAlign: "center" }]}>Pramaan</Text>
           <Text style={[type.small, { textAlign: "center", marginBottom: 24 }]}>Your matters, diary and documents, in your pocket.</Text>
           <View style={{ gap: 12 }}>
             <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" keyboardType="email-address" textContentType="emailAddress" />
@@ -54,5 +52,5 @@ export default function Login() {
 
 const s = StyleSheet.create({
   wrap: { flexGrow: 1, justifyContent: "center", padding: 24, gap: 6 },
-  logo: { alignSelf: "center", width: 64, height: 64, borderRadius: 18, backgroundColor: c.brand, alignItems: "center", justifyContent: "center", marginBottom: 12 },
+  logo: { alignSelf: "center", width: 76, height: 76, marginBottom: 12 },
 });

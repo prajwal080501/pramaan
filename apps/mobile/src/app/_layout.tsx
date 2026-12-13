@@ -23,6 +23,12 @@ function Root() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="matter/[id]" options={{ title: "" }} />
         <Stack.Screen name="capture" options={{ presentation: "modal", title: "Quick capture" }} />
+        <Stack.Screen name="matter/new" options={{ title: "New matter" }} />
+        <Stack.Screen name="client/[id]" options={{ title: "" }} />
+        <Stack.Screen name="client/edit" options={{ title: "Client" }} />
+        <Stack.Screen name="invoice/[id]" options={{ title: "Invoice" }} />
+        <Stack.Screen name="team" options={{ title: "Team" }} />
+        <Stack.Screen name="join" options={{ title: "Join a firm" }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn} redirectTo="(tabs)">
         <Stack.Screen name="login" options={{ headerShown: false }} />
