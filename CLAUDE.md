@@ -6,6 +6,7 @@ Verbatix (formerly Chat Docs; the repo, folder and Docker project keep the old n
 
 - `apps/web`: Next.js 16 + Tailwind. **Not the Next.js you know**: read `apps/web/AGENTS.md` and the docs in `node_modules/next/dist/docs/` before writing web code. Middleware is `src/proxy.ts`; route `params` are Promises; `/api/*` is rewritten to Express (`next.config.ts`).
 - `apps/api`: Express 5, ESM, run with tsx. `src/app.ts` is the app with no side effects (Vercel's entry); `src/local.ts` adds `listen` and the minute timer for dev and Docker. `src/parser` (LlamaParse → clean → chunk → key-values), `src/ingest/pipeline.ts`, `src/lib` (retrieval, vectorStore, gemini, insights, suggestions, reminders, email, validate, citations, auth, access, google), `src/lib/billing` (money, tax, invoices, insight, fees, pdf, razorpay, followups), `src/lib/diary` (parse, day, outcome, pdf, brief), `src/routes` (incl. `matter.ts`, `upcoming.ts`, `clients.ts`, `billing.ts`, `spaceBilling.ts`, `webhooks.ts`, `team.ts`, `diary.ts`), `src/scripts`.
+- `apps/mobile`: Android app, Expo SDK 58 + Expo Router. **Not an npm workspace** (own `node_modules` and lockfile); run its commands from that folder and read `apps/mobile/CLAUDE.md` first.
 - Postgres 16 + pgvector via `docker-compose.yml` (host port 5433). Prisma 6, schema in `apps/api/prisma/schema.prisma`.
 - `guidelines/`: the owner's prompts for each stage. `docs/`: private brief, **never commit it** (the repo is public).
 

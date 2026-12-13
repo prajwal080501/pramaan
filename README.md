@@ -50,6 +50,19 @@ What changes on Vercel, and why:
 - Ingestion continues after the response with `waitUntil` (`src/lib/background.ts`), up to the function limit (300 s on Hobby). A document cut off by the limit is retried by the next tick after 10 minutes, claimed so it runs once, and given up after an hour so retries can't run up parsing costs.
 - Hobby is for personal, non-commercial use: move to Pro before paying firms rely on it. Data is stored in Singapore (Neon has no Mumbai region); a Mumbai database (e.g. Supabase) is the option if firms require data in India.
 
+## Android app
+
+`apps/mobile` is an Expo (SDK 58) app for the work done away from the desk: today's court board with one-tap hearing outcomes, Quick Capture, matters, asking questions with page citations, and adding PDFs from the phone. Billing, clients and team stay on the web.
+
+```bash
+cd apps/mobile && npm install
+npx expo start                     # scan with Expo Go 58; uses the production API
+echo "EXPO_PUBLIC_API_URL=http://10.0.2.2:3000" > .env.local   # or point at local Docker from the emulator
+npm run build:apk                  # installable APK via EAS (needs an Expo account)
+```
+
+The release build is kept small: arm64 only, R8 minification and resource shrinking (`expo-build-properties` in `app.json`). The app signs in with a Bearer token kept in the Android keystore (`expo-secure-store`); PDFs go from the phone to private Blob storage through a URL the API presigns for that matter's folder.
+
 ## What users asked for, and what the app does
 
 | Users said | What the app does |

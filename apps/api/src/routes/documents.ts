@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Router, type Request } from "express";
 import multer from "multer";
 import path from "node:path";
-import { issueSignedToken } from "@vercel/blob";
+import { issueSignedToken, parseStoreIdFromDelegationToken, presignUrl } from "@vercel/blob";
 import { handleUpload, handleUploadPresigned, type HandleUploadBody, type HandleUploadPresignedBody } from "@vercel/blob/client";
 import { prisma } from "../lib/prisma.js";
 import { blobAuth, deleteFiles, newKey, putFile, readFile, spacePrefix, usesBlob } from "../lib/storage.js";
@@ -150,6 +150,46 @@ documentsRouter.post("/upload-token", async (req: Request<{ id: string }>, res) 
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : "Could not start the upload" });
+  }
+});
+
+/**
+ * Mobile uploads: the server picks the file's key in this matter's folder and presigns one PUT of
+ * a PDF to it, so the app only sends the bytes (no Blob SDK on the phone). The headers are the
+ * ones @vercel/blob's own PUT sends (API version 13). Then the app registers it with POST / { blobPath }.
+ * Without Blob (local, Docker) the app posts multipart to POST / instead.
+ */
+documentsRouter.post("/upload-url", async (req: Request<{ id: string }>, res) => {
+  if (!usesBlob()) {
+    res.json({ mode: "direct" });
+    return;
+  }
+  const name = typeof req.body?.name === "string" && req.body.name.trim() ? req.body.name.trim() : "document.pdf";
+  const blobPath = newKey(req.params.id, name);
+  const limits = { allowedContentTypes: ["application/pdf"], maximumSizeInBytes: MAX_UPLOAD_BYTES };
+  try {
+    const token = await issueSignedToken({
+      pathname: blobPath,
+      operations: ["put"],
+      validUntil: Date.now() + 10 * 60 * 1000,
+      ...limits,
+    });
+    const { presignedUrl } = await presignUrl(token, { operation: "put", access: "private", pathname: blobPath, ...limits, addRandomSuffix: false, allowOverwrite: false });
+    res.json({
+      mode: "blob",
+      blobPath,
+      url: presignedUrl,
+      method: "PUT",
+      headers: {
+        "x-vercel-blob-access": "private",
+        "x-content-type": "application/pdf",
+        "x-api-version": "13",
+        "x-vercel-blob-store-id": parseStoreIdFromDelegationToken(token.delegationToken),
+      },
+    });
+  } catch (err) {
+    console.error("Could not presign a mobile upload:", err);
+    res.status(502).json({ error: "Could not start the upload" });
   }
 });
 

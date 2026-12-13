@@ -1026,6 +1026,24 @@ try {
     "a registered upload must come from this matter's own folder; client upload tokens only exist in Blob mode"
   );
 
+  // Mobile: signup hands back a Bearer token; uploads ask for a target (multipart here, no Blob).
+  const mobileEmail = `mobile-${Date.now()}@test.invalid`;
+  const mobileSignup = await fetch(`${API}/api/auth/signup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: mobileEmail, password: "correct-horse-battery", name: "Mobile", client: "mobile" }),
+  });
+  const mobileUser = (await mobileSignup.json()) as { id: string; token?: string };
+  const mobileMe = mobileUser.token
+    ? await fetch(`${API}/api/auth/me`, { headers: { Authorization: `Bearer ${mobileUser.token}` } }).then((r) => r.json())
+    : null;
+  const uploadTarget = await (await mApi("/documents/upload-url", "POST", { name: "brief.pdf" })).json();
+  check(
+    mobileSignup.status === 200 && mobileMe?.email === mobileEmail && uploadTarget.mode === "direct",
+    "mobile signup returns a Bearer token that works, and upload targets fall back to multipart without Blob"
+  );
+  if (mobileUser.id) await dropUser(mobileUser.id);
+
   await dropUser(intruder.id);
 } finally {
   await dropUser(user.id); // the firm cascades to spaces, documents, chunks, messages, billing

@@ -40,7 +40,7 @@ authRouter.post("/signup", async (req, res) => {
 
   const token = await signToken({ userId: user.id, email: user.email });
   res.cookie(AUTH_COOKIE, token, authCookieOptions);
-  res.json({ id: user.id, email: user.email, name: user.name });
+  res.json({ id: user.id, email: user.email, name: user.name, ...(req.body.client === "mobile" ? { token } : {}) });
 });
 
 authRouter.post("/login", async (req, res) => {
