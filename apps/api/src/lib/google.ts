@@ -94,7 +94,13 @@ export async function signInWithGoogle(claims: GoogleClaims, inviteToken?: strin
 
 export const redirectUri = () => `${(process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "")}/api/auth/google/callback`;
 
-export function startGoogleAuth() {
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+
+/**
+ * Plain sign-in asks only for openid/email/profile. Connecting Gmail (`gmail: true`) asks for
+ * gmail.send as well, offline, with consent, so Google returns a refresh token.
+ */
+export function startGoogleAuth(opts: { gmail?: boolean; loginHint?: string } = {}) {
   const state = randomBytes(16).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -103,17 +109,25 @@ export function startGoogleAuth() {
     client_id: process.env.GOOGLE_CLIENT_ID!,
     redirect_uri: redirectUri(),
     response_type: "code",
-    scope: "openid email profile",
+    scope: opts.gmail ? `openid email ${GMAIL_SEND_SCOPE}` : "openid email profile",
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
-    prompt: "select_account",
+    ...(opts.gmail
+      ? { access_type: "offline", prompt: "consent", include_granted_scopes: "true", ...(opts.loginHint ? { login_hint: opts.loginHint } : {}) }
+      : { prompt: "select_account" }),
   }).toString();
   return { url: url.toString(), state, verifier };
 }
 
-/** Exchange the authorization code for Google's ID token. */
-export async function exchangeCode(code: string, verifier: string): Promise<string> {
+export interface GoogleTokens {
+  id_token: string;
+  refresh_token?: string;
+  scope?: string;
+}
+
+/** Exchange the authorization code for Google's tokens (the ID token always; a refresh token when offline). */
+export async function exchangeCode(code: string, verifier: string): Promise<GoogleTokens> {
   const res = await fetch(TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -126,9 +140,9 @@ export async function exchangeCode(code: string, verifier: string): Promise<stri
       code_verifier: verifier,
     }),
   });
-  const data = (await res.json().catch(() => ({}))) as { id_token?: string; error_description?: string };
+  const data = (await res.json().catch(() => ({}))) as Partial<GoogleTokens> & { error_description?: string };
   if (!res.ok || !data.id_token) throw new ValidationError(data.error_description ?? "Google sign-in failed.");
-  return data.id_token;
+  return { id_token: data.id_token, refresh_token: data.refresh_token, scope: data.scope };
 }
 
 /** A same-site path to land on after signing in; anything else becomes the dashboard. */

@@ -24,8 +24,8 @@ const selectRole = `${rowInputClass} w-auto flex-none cursor-pointer appearance-
  * Settings → Team. Everyone sees who is in the firm; admins invite people, change roles and
  * remove people. An invite link is shown once after sending, to share on WhatsApp or similar.
  */
-export function TeamSheet({ onClose }: { onClose: () => void }) {
-  const { me } = useMe();
+export function TeamSheet({ onClose, gmailNotice }: { onClose: () => void; gmailNotice?: { ok: boolean; message: string } | null }) {
+  const { me, setMe } = useMe();
   const confirm = useConfirm();
   const [team, setTeam] = useState<TeamInfo | null>(null);
   const [version, setVersion] = useState(0);
@@ -34,7 +34,7 @@ export function TeamSheet({ onClose }: { onClose: () => void }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("lawyer");
   const [busy, setBusy] = useState(false);
-  const [link, setLink] = useState<{ email: string; url: string } | null>(null);
+  const [link, setLink] = useState<{ email: string; url: string; from?: string | null } | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -70,7 +70,7 @@ export function TeamSheet({ onClose }: { onClose: () => void }) {
     setBusy(true);
     await run(async () => {
       const inv = await api<Invitation>("/team/invitations", { method: "POST", body: { email: email.trim(), role } });
-      setLink({ email: inv.email, url: inv.inviteUrl! });
+      setLink({ email: inv.email, url: inv.inviteUrl!, from: inv.sentFrom });
       setCopied(false);
       setEmail("");
     });
@@ -135,12 +135,47 @@ export function TeamSheet({ onClose }: { onClose: () => void }) {
                 {link && (
                   <div className="flex items-center gap-2 bg-brand-50/60 px-4 py-2.5">
                     <p className="min-w-0 flex-1 text-[13px] text-label-2">
-                      Invitation emailed to <span className="text-label">{link.email}</span>. You can also share the link; it works once, for 7 days.
+                      Invitation emailed to <span className="text-label">{link.email}</span>
+                      {link.from && <> from <span className="text-label">{link.from}</span></>}. You can also share the link; it works once, for 7 days.
                     </p>
                     <button type="button" onClick={() => copy(link.url)} className={button("secondary", "sm")}>
                       {copied ? <Icons.Check className="h-3.5 w-3.5" /> : <Icons.Copy className="h-3.5 w-3.5" />}
                       {copied ? "Copied" : "Copy Link"}
                     </button>
+                  </div>
+                )}
+              </GroupedSection>
+            )}
+
+            {admin && me && (me.gmailSender || me.googleAvailable) && (
+              <GroupedSection title="Send invitations from" footer="Pramaan can only send email as you. It can't read your mailbox. You can disconnect at any time.">
+                {gmailNotice && (
+                  <p className={`px-4 py-2.5 text-[13px] ${gmailNotice.ok ? "bg-brand-50/60 text-label" : "bg-sys-red/10 text-sys-red"}`}>{gmailNotice.message}</p>
+                )}
+                {me.gmailSender ? (
+                  <div className="flex min-h-11 items-center gap-3 px-4 py-1.5">
+                    <Icons.Mail className="h-4 w-4 shrink-0 text-brand-600" />
+                    <p className="min-w-0 flex-1 truncate text-[15px] text-label">{me.gmailSender}</p>
+                    <button
+                      type="button"
+                      className={button("ghost", "sm")}
+                      onClick={() =>
+                        run(async () => {
+                          await api("/auth/google/gmail", { method: "DELETE" });
+                          setMe({ ...me, gmailSender: null });
+                        })
+                      }
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex min-h-11 items-center gap-3 px-4 py-1.5">
+                    <Icons.Mail className="h-4 w-4 shrink-0 text-label-2" />
+                    <p className="min-w-0 flex-1 text-[15px] text-label-2">Pramaan’s email service</p>
+                    <a href={`/api/auth/google/gmail/start?next=${encodeURIComponent(typeof window === "undefined" ? "/dashboard" : window.location.pathname)}`} className={button("secondary", "sm")}>
+                      Use my Gmail
+                    </a>
                   </div>
                 )}
               </GroupedSection>
@@ -212,8 +247,8 @@ export function TeamSheet({ onClose }: { onClose: () => void }) {
                         className={button("ghost", "sm")}
                         onClick={() =>
                           run(async () => {
-                            const r = await api<{ inviteUrl: string }>(`/team/invitations/${i.id}/resend`, { method: "POST" });
-                            setLink({ email: i.email, url: r.inviteUrl });
+                            const r = await api<{ inviteUrl: string; sentFrom: string | null }>(`/team/invitations/${i.id}/resend`, { method: "POST" });
+                            setLink({ email: i.email, url: r.inviteUrl, from: r.sentFrom });
                             setCopied(false);
                           })
                         }

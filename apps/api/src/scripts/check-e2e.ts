@@ -27,6 +27,7 @@ import { financialYear } from "../lib/billing/fy.js";
 import { receivablesSummary } from "../lib/billing/insight.js";
 import { markReadyFollowUps } from "../lib/billing/followups.js";
 import { createFirmFor, todayIn } from "../lib/access.js";
+import { decryptSecret, encryptSecret } from "../lib/billing/secrets.js";
 import { parseCapture, addDays } from "../lib/diary/parse.js";
 import { runMorningBriefs } from "../lib/diary/brief.js";
 import { retryPendingDocuments } from "../ingest/pipeline.js";
@@ -1041,6 +1042,40 @@ try {
   check(
     mobileSignup.status === 200 && mobileMe?.email === mobileEmail && uploadTarget.mode === "direct",
     "mobile signup returns a Bearer token that works, and upload targets fall back to multipart without Blob"
+  );
+
+  // Gmail sending: tokens are stored encrypted (tamper-evident), connecting needs a session, and
+  // disconnecting deletes the stored token.
+  const sealed = encryptSecret("1//refresh-token");
+  const raw = Buffer.from(sealed, "base64");
+  raw[raw.length - 1] ^= 1;
+  const tampered = raw.toString("base64");
+  let tamperRejected = false;
+  try {
+    decryptSecret(tampered);
+  } catch {
+    tamperRejected = true;
+  }
+  const bearer = { Authorization: `Bearer ${mobileUser.token}` };
+  const startAnon = await fetch(`${API}/api/auth/google/gmail/start`, { redirect: "manual" });
+  const startSigned = await fetch(`${API}/api/auth/google/gmail/start?next=/dashboard`, { headers: bearer, redirect: "manual" });
+  const where = startSigned.headers.get("location") ?? "";
+  if (mobileUser.id) await p.gmailSender.create({ data: { userId: mobileUser.id, email: mobileEmail, refreshTokenEnc: sealed } });
+  const meWithGmail = await fetch(`${API}/api/auth/me`, { headers: bearer }).then((r) => r.json());
+  const disconnect = await fetch(`${API}/api/auth/google/gmail`, { method: "DELETE", headers: bearer });
+  const leftover = mobileUser.id ? await p.gmailSender.count({ where: { userId: mobileUser.id } }) : 1;
+  check(
+    decryptSecret(sealed) === "1//refresh-token" &&
+      !sealed.includes("refresh-token") &&
+      tamperRejected &&
+      mobileMe?.gmailSender === null &&
+      startAnon.status === 401 &&
+      startSigned.status === 302 &&
+      ((where.startsWith("https://accounts.google.com/") && where.includes("gmail.send") && where.includes("access_type=offline")) || where.includes("gmail_error=")) &&
+      meWithGmail.gmailSender === mobileEmail &&
+      disconnect.status === 200 &&
+      leftover === 0,
+    "Gmail tokens are encrypted and tamper-evident; connecting needs a session and asks for gmail.send offline; disconnect deletes the token"
   );
   if (mobileUser.id) await dropUser(mobileUser.id);
 

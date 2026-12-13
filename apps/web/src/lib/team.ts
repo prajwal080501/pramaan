@@ -24,6 +24,10 @@ export interface Me {
   role: Role | null;
   permissions: Action[];
   firms: { id: string; name: string; role: Role }[];
+  /** Gmail address invitations are sent from, when connected. */
+  gmailSender: string | null;
+  /** Google is configured on the server (so Gmail can be connected). */
+  googleAvailable: boolean;
 }
 
 export interface Member {
@@ -43,6 +47,8 @@ export interface Invitation {
   createdAt: string;
   expired: boolean;
   inviteUrl?: string;
+  /** The Gmail address it was sent from; null when the default email service sent it. */
+  sentFrom?: string | null;
 }
 
 export interface TeamInfo {

@@ -119,8 +119,19 @@ function zones(current: string): string[] {
   return all.includes(current) ? all : [current, ...all];
 }
 
-export function SettingsSheet({ me, onClose, onSaved }: { me: Me; onClose: () => void; onSaved: (me: Me) => void }) {
-  const [showTeam, setShowTeam] = useState(false);
+export function SettingsSheet({
+  me,
+  onClose,
+  onSaved,
+  gmailNotice,
+}: {
+  me: Me;
+  onClose: () => void;
+  onSaved: (me: Me) => void;
+  /** Result of connecting Gmail; opens straight on the Team sheet. */
+  gmailNotice?: { ok: boolean; message: string } | null;
+}) {
+  const [showTeam, setShowTeam] = useState(!!gmailNotice);
   const [timezone, setTimezone] = useState(me.timezone);
   const [emailReminders, setEmailReminders] = useState(me.emailReminders);
   const [morningBrief, setMorningBrief] = useState(me.morningBrief);
@@ -154,7 +165,7 @@ export function SettingsSheet({ me, onClose, onSaved }: { me: Me; onClose: () =>
     }
   }
 
-  if (showTeam) return <TeamSheet onClose={() => setShowTeam(false)} />;
+  if (showTeam) return <TeamSheet gmailNotice={gmailNotice} onClose={() => setShowTeam(false)} />;
 
   return (
     <Modal onClose={onClose} className="max-w-md">

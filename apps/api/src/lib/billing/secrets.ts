@@ -2,14 +2,15 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { ValidationError } from "../validate.js";
 
 /**
- * Per-firm secrets (Razorpay key secret, webhook secret) are stored encrypted with AES-256-GCM.
+ * Stored secrets (each firm's Razorpay key and webhook secrets, users' Gmail refresh tokens) are
+ * encrypted with AES-256-GCM.
  * The key comes from APP_ENCRYPTION_KEY (any long random string; hashed to 32 bytes).
  * Format: base64(iv[12] | tag[16] | ciphertext).
  */
 
 function key(): Buffer {
   const raw = process.env.APP_ENCRYPTION_KEY;
-  if (!raw || raw.length < 16) throw new ValidationError("Set APP_ENCRYPTION_KEY on the server before saving payment keys.");
+  if (!raw || raw.length < 16) throw new ValidationError("Set APP_ENCRYPTION_KEY on the server first.");
   return createHash("sha256").update(raw).digest();
 }
 

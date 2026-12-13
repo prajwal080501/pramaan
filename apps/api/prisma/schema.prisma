@@ -28,6 +28,7 @@ model User {
   lastFirmId      String?
   memberships     Membership[]
   identities      AuthIdentity[]
+  gmailSender     GmailSender?
   diaryNotes      DiaryNote[]
   spaces          Space[]
   spaceMembers    SpaceMember[]
@@ -52,6 +53,17 @@ model AuthIdentity {
 
   @@unique([provider, subject])
   @@index([userId])
+}
+
+/// A Gmail account the user connected (scope gmail.send only) so invitations go out from their own
+/// address. The refresh token is AES-256-GCM encrypted with APP_ENCRYPTION_KEY (lib/billing/secrets.ts); it is revoked and deleted on
+/// disconnect, and deleted if Google reports it invalid.
+model GmailSender {
+  userId          String   @id
+  email           String
+  refreshTokenEnc String
+  createdAt       DateTime @default(now())
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 /// A law firm or legal department. Matters, clients and billing belong to the firm.

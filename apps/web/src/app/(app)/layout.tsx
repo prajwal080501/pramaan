@@ -13,7 +13,23 @@ import { CaptureButton, CaptureProvider } from "@/components/diary/QuickCapture"
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<Me | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  // Back from connecting Gmail (?gmail=connected or ?gmail_error=…): reopen Settings → Team with the result.
+  const [gmailReturn] = useState(() => {
+    if (typeof window === "undefined") return null;
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("gmail") === "connected") return { ok: true, message: "Gmail connected. Invitations now go out from your address." };
+    const err = q.get("gmail_error");
+    return err ? { ok: false, message: err } : null;
+  });
+  const [showSettings, setShowSettings] = useState(!!gmailReturn);
+
+  useEffect(() => {
+    if (!gmailReturn) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("gmail");
+    url.searchParams.delete("gmail_error");
+    window.history.replaceState(null, "", url);
+  }, [gmailReturn]);
 
   useEffect(() => {
     fetch("/api/auth/me")
@@ -77,6 +93,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           {showSettings && user && (
             <SettingsSheet
               me={user}
+              gmailNotice={gmailReturn}
               onClose={() => setShowSettings(false)}
               onSaved={(me) => {
                 setUser(me);

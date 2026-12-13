@@ -7,7 +7,9 @@ import {
   hashPassword,
   signToken,
   verifyPassword,
+  verifyToken,
 } from "../lib/auth.js";
+import { disconnectGmail, saveGmailSender } from "../lib/gmail.js";
 import { ValidationError, bool, defined, timezone } from "../lib/validate.js";
 import { ALL_DAY_HOUR, syncAlerts, zonedTime } from "../lib/reminders.js";
 import { requireUser } from "../middleware/requireAuth.js";
@@ -90,23 +92,43 @@ authRouter.get("/google/start", (req, res) => {
   res.redirect(url);
 });
 
+/**
+ * Web: connect the signed-in user's Gmail so invitations go out from it. Same callback URL as
+ * sign-in (one redirect URI in Google Cloud); the cookie says which flow it is and for whom.
+ */
+authRouter.get("/google/gmail/start", requireUser, (req, res) => {
+  const next = safeNext(req.query.next);
+  const back = (msg: string) => res.redirect(`${next}${next.includes("?") ? "&" : "?"}gmail_error=${encodeURIComponent(msg)}`);
+  if (!googleConfigured()) return void back("Google isn't set up on this server.");
+  const { url, state, verifier } = startGoogleAuth({ gmail: true, loginHint: req.session!.email });
+  res.cookie(OAUTH_COOKIE, JSON.stringify({ state, verifier, next, purpose: "gmail", userId: req.session!.userId }), oauthCookie);
+  res.redirect(url);
+});
+
+/** Stop sending from Gmail: revokes the grant at Google and deletes the stored token. */
+authRouter.delete("/google/gmail", requireUser, async (req, res) => {
+  await disconnectGmail(req.session!.userId);
+  res.json({ success: true });
+});
+
 /** Web: Google sends the browser back here with a code. */
 authRouter.get("/google/callback", async (req, res) => {
   const { maxAge: _m, ...clear } = oauthCookie;
   res.clearCookie(OAUTH_COOKIE, clear);
-  let saved: { state?: string; verifier?: string; next?: string; invite?: string } = {};
+  let saved: { state?: string; verifier?: string; next?: string; invite?: string; purpose?: string; userId?: string } = {};
   try {
     saved = JSON.parse(req.cookies?.[OAUTH_COOKIE] ?? "{}");
   } catch {
     /* treated as missing below */
   }
+  if (saved.purpose === "gmail") return void gmailCallback(req, res, saved);
   const fail = (msg: string) => res.redirect("/login?error=" + encodeURIComponent(msg));
   if (typeof req.query.error === "string") return void fail("Google sign-in was cancelled.");
   if (!saved.state || req.query.state !== saved.state || typeof req.query.code !== "string" || !saved.verifier) {
     return void fail("Google sign-in expired. Please try again.");
   }
   try {
-    const claims = await verifyGoogleIdToken(await exchangeCode(req.query.code, saved.verifier));
+    const claims = await verifyGoogleIdToken((await exchangeCode(req.query.code, saved.verifier)).id_token);
     const user = await signInWithGoogle(claims, saved.invite || null);
     res.cookie(AUTH_COOKIE, await signToken({ userId: user.id, email: user.email }), authCookieOptions);
     res.redirect(saved.invite ? "/dashboard" : safeNext(saved.next));
@@ -114,6 +136,30 @@ authRouter.get("/google/callback", async (req, res) => {
     fail(err instanceof ValidationError || err instanceof NotFoundError ? err.message : "Google sign-in failed. Please try again.");
   }
 });
+
+/** The Gmail-connect leg of the callback: only for the same signed-in user who started it. */
+async function gmailCallback(
+  req: import("express").Request,
+  res: import("express").Response,
+  saved: { state?: string; verifier?: string; next?: string; userId?: string }
+) {
+  const next = safeNext(saved.next);
+  const sep = next.includes("?") ? "&" : "?";
+  const fail = (msg: string) => res.redirect(`${next}${sep}gmail_error=${encodeURIComponent(msg)}`);
+  if (typeof req.query.error === "string") return fail("Gmail wasn't connected.");
+  if (!saved.state || req.query.state !== saved.state || typeof req.query.code !== "string" || !saved.verifier) {
+    return fail("That took too long. Please try again.");
+  }
+  const session = await verifyToken(req.cookies?.[AUTH_COOKIE] ?? "");
+  if (!session || session.userId !== saved.userId) return fail("Sign in again, then connect Gmail.");
+  try {
+    const tokens = await exchangeCode(req.query.code, saved.verifier);
+    await saveGmailSender(session.userId, await verifyGoogleIdToken(tokens.id_token), tokens);
+    res.redirect(`${next}${sep}gmail=connected`);
+  } catch (err) {
+    fail(err instanceof ValidationError ? err.message : "Gmail couldn't be connected. Please try again.");
+  }
+}
 
 /**
  * Mobile (and any client with a Google ID token): verify it and sign in. Returns the session as a
@@ -157,11 +203,12 @@ export async function meOut(userId: string, email: string) {
     select: {
       id: true, email: true, name: true, timezone: true, emailReminders: true, morningBrief: true,
       memberships: { select: { role: true, firm: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } },
+      gmailSender: { select: { email: true } },
     },
   });
   if (!user) return null;
   const c = await resolveCtx(userId, email);
-  const { memberships, ...rest } = user;
+  const { memberships, gmailSender, ...rest } = user;
   const current = memberships.find((m) => m.firm.id === c?.firmId);
   return {
     ...rest,
@@ -169,6 +216,9 @@ export async function meOut(userId: string, email: string) {
     role: c?.role ?? null,
     permissions: c ? permissions(c.role) : [],
     firms: memberships.map((m) => ({ ...m.firm, role: m.role })),
+    /** The Gmail address invitations are sent from, if connected. */
+    gmailSender: gmailSender?.email ?? null,
+    googleAvailable: googleConfigured(),
   };
 }
 

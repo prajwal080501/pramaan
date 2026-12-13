@@ -7,6 +7,7 @@ import { ROLES, ctx, requirePermission, type Role } from "../lib/access.js";
 import { AUTH_COOKIE, authCookieOptions, hashPassword, signToken, verifyToken } from "../lib/auth.js";
 import { ConflictError, NotFoundError, ValidationError, email as emailField, oneOf, str } from "../lib/validate.js";
 import { escapeHtml, sendEmail } from "../lib/email.js";
+import { sendViaGmail } from "../lib/gmail.js";
 import { handle } from "./clients.js";
 
 /**
@@ -70,7 +71,9 @@ teamRouter.patch(
 
 /* ---------- Invitations ---------- */
 
-async function sendInvite(invitationId: string, token: string, inviterName: string) {
+/** Sends from the inviter's connected Gmail when there is one, else the default provider. */
+async function sendInvite(invitationId: string, token: string, inviterId: string) {
+  const inviterName = await nameOf(inviterId);
   const inv = await prisma.invitation.findUniqueOrThrow({ where: { id: invitationId }, include: { firm: { select: { name: true } } } });
   const link = `${appUrl()}/invite/${token}`;
   const role = ROLE_LABEL[inv.role as Role] ?? inv.role;
@@ -81,11 +84,12 @@ async function sendInvite(invitationId: string, token: string, inviterName: stri
 <p><a href="${escapeHtml(link)}" style="display:inline-block;background:#0071e3;color:#fff;text-decoration:none;padding:9px 18px;border-radius:980px">Accept invitation</a></p>
 <p style="color:#6e6e73;font-size:13px">The link works once and expires in ${INVITE_DAYS} days.</p>
 </div>`;
-  await sendEmail({ to: inv.email, subject, text, html });
-  return link;
+  const sentFrom = await sendViaGmail(inviterId, inviterName, { to: inv.email, subject, text, html });
+  if (!sentFrom) await sendEmail({ to: inv.email, subject, text, html });
+  return { inviteUrl: link, sentFrom };
 }
 
-async function inviterName(userId: string) {
+async function nameOf(userId: string) {
   const u = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true, email: true } });
   return u.name || u.email;
 }
@@ -111,8 +115,8 @@ teamRouter.post(
         select: { id: true, email: true, role: true, expiresAt: true, createdAt: true },
       });
     });
-    const inviteUrl = await sendInvite(inv.id, token, await inviterName(c.userId));
-    res.status(201).json({ ...inv, expired: false, inviteUrl });
+    const sent = await sendInvite(inv.id, token, c.userId);
+    res.status(201).json({ ...inv, expired: false, ...sent });
   })
 );
 
@@ -127,8 +131,7 @@ teamRouter.post(
       data: { tokenHash: hashToken(token), expiresAt: new Date(Date.now() + INVITE_DAYS * 86_400_000) },
     });
     if (!count) throw new NotFoundError("Invitation not found");
-    const inviteUrl = await sendInvite(req.params.id, token, await inviterName(c.userId));
-    res.json({ success: true, inviteUrl });
+    res.json({ success: true, ...(await sendInvite(req.params.id, token, c.userId)) });
   })
 );
 
