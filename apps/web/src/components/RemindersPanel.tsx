@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Checkbox, GroupedSection, Icons, button } from "./ui";
 import { ReminderSheet } from "./MatterSheets";
+import { useMe } from "./MeProvider";
+import { Avatar } from "./TeamSheet";
 import { KIND_LABEL, api, formatDue, isOverdue, type Reminder, type ReminderKind, type Task } from "@/lib/matter";
 import type { OpenSource } from "./ChatPanel";
 
@@ -15,6 +17,7 @@ const KIND_ICON_TINT: Record<ReminderKind, string> = {
 
 export default function RemindersPanel({ spaceId, onOpenSource }: { spaceId: string; onOpenSource: OpenSource }) {
   const [reminders, setReminders] = useState<Reminder[] | null>(null);
+  const { me } = useMe();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [version, setVersion] = useState(0);
   const [sheet, setSheet] = useState<{ reminder?: Reminder } | null>(null);
@@ -56,6 +59,7 @@ export default function RemindersPanel({ spaceId, onOpenSource }: { spaceId: str
     );
   }
 
+  // Others' reminders show their initials; yours don't.
   const suggested = reminders.filter((r) => r.status === "suggested");
   const open = reminders.filter((r) => r.status === "open");
   const overdue = open.filter((r) => isOverdue(r));
@@ -76,6 +80,7 @@ export default function RemindersPanel({ spaceId, onOpenSource }: { spaceId: str
           )}
         </p>
       </button>
+      {r.assignee && r.assignee.id !== me?.id && <Avatar person={r.assignee} size="h-6 w-6 text-[10px]" />}
       <Icons.ChevronRight className="h-4 w-4 shrink-0 text-label-4" />
     </div>
   );

@@ -218,4 +218,34 @@ export const Icons = {
       <path d="M4 7l8 6 8-6" />
     </Icon>
   ),
+  Lock: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <rect x="5" y="10.5" width="14" height="10" rx="2" />
+      <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+    </Icon>
+  ),
+  Mic: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+    </Icon>
+  ),
+  Copy: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+      <path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5" />
+    </Icon>
+  ),
+  Book: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z" />
+      <path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3M9 7.5h6" />
+    </Icon>
+  ),
+  Printer: (p: SVGProps<SVGSVGElement>) => (
+    <Icon {...p}>
+      <path d="M7 9V3.5h10V9M7 17H5a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 5 9h14a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 19 17h-2" />
+      <rect x="7" y="14" width="10" height="6.5" rx="1" />
+    </Icon>
+  ),
 };

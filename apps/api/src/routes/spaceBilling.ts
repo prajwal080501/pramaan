@@ -4,6 +4,7 @@ import { ConflictError, NotFoundError, ValidationError, bool, date, defined, one
 import { rupees } from "../lib/billing/money.js";
 import { getProfile, unbilledForSpace, type SourceType } from "../lib/billing/invoices.js";
 import { handle } from "./clients.js";
+import { can, ctx, requirePermission, todayIn } from "../lib/access.js";
 
 /**
  * A matter's billing: fee terms (incl. suggestions read from its documents), time, expenses,
@@ -15,11 +16,21 @@ import { handle } from "./clients.js";
 type P = { id: string; itemId: string };
 export const spaceBillingRouter = Router({ mergeParams: true });
 
+/**
+ * Roles: "billing" (admin, lawyer, accounts) sees and changes everything here. Staff have only
+ * "billing.time": they see and change the time entries they logged, nothing else.
+ */
+spaceBillingRouter.use((req, res, next) => {
+  const c = ctx(req);
+  const timeOnly = req.path === "/" ? req.method === "GET" : req.path.startsWith("/time");
+  if (can(c.role, "billing") || (timeOnly && can(c.role, "billing.time"))) return next();
+  return requirePermission("billing")(req, res, next);
+});
+
 const FEE_KINDS = ["fixed", "per_appearance", "hourly", "retainer"] as const;
 
 async function tz(req: Request) {
-  const u = await prisma.user.findUniqueOrThrow({ where: { id: req.session!.userId }, select: { timezone: true } });
-  return u.timezone;
+  return ctx(req).timeZone;
 }
 
 async function assertUnbilled(type: SourceType, id: string) {
@@ -39,14 +50,22 @@ spaceBillingRouter.get(
   "/",
   handle<P>(async (req, res) => {
     const spaceId = req.params.id;
-    const zone = await tz(req);
+    const c = ctx(req);
+    if (!can(c.role, "billing")) {
+      // Staff: their own time on this matter only.
+      const time = await prisma.timeEntry.findMany({ where: { spaceId, userId: c.userId }, orderBy: { date: "desc" }, take: 200 });
+      const billed = new Set((await prisma.invoiceLine.findMany({ where: { sourceType: "time", sourceId: { in: time.map((t) => t.id) } }, select: { sourceId: true } })).map((l) => l.sourceId));
+      res.json({ limited: true, fees: [], time: time.map((t) => ({ ...t, billed: billed.has(t.id) })), expenses: [], unbilled: [], unbilledTotal: 0n, invoices: [], hourlyRate: 0n });
+      return;
+    }
+    const zone = c.timeZone;
     const [fees, time, expenses, unbilled, invoices, profile] = await Promise.all([
       prisma.feeItem.findMany({ where: { spaceId, status: { in: ["active", "suggested"] } }, orderBy: { createdAt: "asc" } }),
       prisma.timeEntry.findMany({ where: { spaceId }, orderBy: { date: "desc" }, take: 200 }),
       prisma.expense.findMany({ where: { spaceId, status: { in: ["active", "suggested"] } }, orderBy: { date: "desc" }, take: 200 }),
       unbilledForSpace(spaceId, zone),
-      prisma.invoice.findMany({ where: { spaceId, userId: req.session!.userId }, orderBy: { createdAt: "desc" }, take: 50 }),
-      getProfile(req.session!.userId),
+      prisma.invoice.findMany({ where: { spaceId, firmId: c.firmId }, orderBy: { createdAt: "desc" }, take: 50 }),
+      getProfile(c.firmId),
     ]);
     const billedIds = new Set(
       (await prisma.invoiceLine.findMany({
@@ -65,7 +84,7 @@ spaceBillingRouter.get(
         ...i,
         balance: i.status === "void" ? 0n : i.total - i.amountPaid,
         overdue: (i.status === "issued" || i.status === "partially_paid") && !!i.dueDate &&
-          i.dueDate.toISOString().slice(0, 10) < new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date()),
+          i.dueDate.toISOString().slice(0, 10) < todayIn(zone),
       })),
       /** Rate a new time entry starts with: the matter's hourly fee, else the firm default. */
       hourlyRate: hourly?.amount ?? profile.defaultHourlyRate,
@@ -171,6 +190,7 @@ spaceBillingRouter.post(
         description: str(b, "description", { max: 300, required: true })!,
         rate: rupees(b, "rate", { allowZero: true }) ?? 0n,
         billable: bool(b, "billable") ?? true,
+        userId: ctx(req).userId,
       },
     });
     res.status(201).json(entry);
@@ -178,7 +198,10 @@ spaceBillingRouter.post(
 );
 
 async function findTime(req: Request<P>) {
-  const t = await prisma.timeEntry.findFirst({ where: { id: req.params.itemId, spaceId: req.params.id } });
+  const c = ctx(req);
+  // Staff may change only the time they logged.
+  const own = can(c.role, "billing") ? {} : { userId: c.userId };
+  const t = await prisma.timeEntry.findFirst({ where: { id: req.params.itemId, spaceId: req.params.id, ...own } });
   if (!t) throw new NotFoundError("Time entry not found");
   await assertUnbilled("time", t.id);
   return t;

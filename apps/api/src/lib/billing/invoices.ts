@@ -25,10 +25,10 @@ export const dateOnly = (ymd: string) => new Date(`${ymd}T00:00:00Z`);
 export const ymdOf = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (ymd: string, n: number) => ymdOf(new Date(dateOnly(ymd).getTime() + n * 86_400_000));
 
-export async function getProfile(userId: string, tx: Tx = prisma): Promise<BillingProfile> {
-  const found = await tx.billingProfile.findUnique({ where: { userId } });
+export async function getProfile(firmId: string, tx: Tx = prisma): Promise<BillingProfile> {
+  const found = await tx.billingProfile.findUnique({ where: { firmId } });
   if (found) return found;
-  return tx.billingProfile.upsert({ where: { userId }, create: { userId }, update: {} });
+  return tx.billingProfile.upsert({ where: { firmId }, create: { firmId }, update: {} });
 }
 
 /* ---------- Unbilled work ---------- */
@@ -114,7 +114,7 @@ async function placeOfSupplyFor(tx: Tx, clientId: string | null, profile: Billin
 /** Recompute a draft's totals from its lines, tax mode and place of supply. */
 export async function recomputeTotals(tx: Tx, invoiceId: string) {
   const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { lines: true } });
-  const profile = await getProfile(inv.userId, tx);
+  const profile = await getProfile(inv.firmId, tx);
   const t = computeTotals(inv.lines, inv.taxMode as TaxMode, profile.stateCode, inv.placeOfSupply);
   return tx.invoice.update({
     where: { id: invoiceId },
@@ -126,18 +126,18 @@ const isUniqueViolation = (err: unknown) => err instanceof Prisma.PrismaClientKn
 const ALREADY_BILLED = "Some of this work is already on another invoice. Refresh and try again.";
 
 export async function createDraft(
-  userId: string,
+  firmId: string,
+  timeZone: string,
   opts: { spaceId: string | null; clientId: string | null; sources: "all" | { type: SourceType; id: string }[] }
 ) {
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { timezone: true } });
-  const profile = await getProfile(userId);
+  const profile = await getProfile(firmId);
   let clientId = opts.clientId;
   let items: UnbilledItem[] = [];
   if (opts.spaceId) {
-    const space = await prisma.space.findFirst({ where: { id: opts.spaceId, userId }, select: { clientId: true } });
+    const space = await prisma.space.findFirst({ where: { id: opts.spaceId, firmId }, select: { clientId: true } });
     if (!space) throw new NotFoundError("Space not found");
     clientId ??= space.clientId;
-    const unbilled = await unbilledForSpace(opts.spaceId, user.timezone);
+    const unbilled = await unbilledForSpace(opts.spaceId, timeZone);
     if (opts.sources === "all") items = unbilled;
     else {
       const want = new Set(opts.sources.map((s) => `${s.type}:${s.id}`));
@@ -151,7 +151,7 @@ export async function createDraft(
     return await prisma.$transaction(async (tx) => {
       const inv = await tx.invoice.create({
         data: {
-          userId,
+          firmId,
           clientId,
           spaceId: opts.spaceId,
           taxMode: defaultTaxMode(profile.gstRegistered, client),
@@ -191,7 +191,7 @@ export interface LineInput {
 
 /** Edit a draft. Lines are replaced as a whole; lines kept by id keep their source link. */
 export async function updateDraft(
-  userId: string,
+  firmId: string,
   id: string,
   patch: {
     clientId?: string | null;
@@ -204,12 +204,12 @@ export async function updateDraft(
   }
 ) {
   return prisma.$transaction(async (tx) => {
-    const inv = await lockInvoice(tx, userId, id);
+    const inv = await lockInvoice(tx, firmId, id);
     if (inv.status !== "draft") throw new ConflictError("Only a draft can be edited. Void it and create a new one.");
     const { lines, ...fields } = patch;
     const data: Prisma.InvoiceUncheckedUpdateInput = { ...fields };
     if (patch.clientId !== undefined && patch.placeOfSupply === undefined) {
-      data.placeOfSupply = await placeOfSupplyFor(tx, patch.clientId, await getProfile(userId, tx));
+      data.placeOfSupply = await placeOfSupplyFor(tx, patch.clientId, await getProfile(firmId, tx));
     }
     await tx.invoice.update({ where: { id }, data });
 
@@ -238,17 +238,17 @@ export async function updateDraft(
   });
 }
 
-/** Load an invoice the user owns and lock its row for the rest of the transaction. */
-export async function lockInvoice(tx: Tx, userId: string, id: string): Promise<Invoice> {
+/** Load an invoice of the firm and lock its row for the rest of the transaction. */
+export async function lockInvoice(tx: Tx, firmId: string, id: string): Promise<Invoice> {
   const rows = await tx.$queryRaw<{ id: string }[]>`
-    SELECT "id" FROM "Invoice" WHERE "id" = ${id} AND "userId" = ${userId} FOR UPDATE`;
+    SELECT "id" FROM "Invoice" WHERE "id" = ${id} AND "firmId" = ${firmId} FOR UPDATE`;
   if (!rows.length) throw new NotFoundError("Invoice not found");
   return tx.invoice.findUniqueOrThrow({ where: { id } });
 }
 
-export async function deleteDraft(userId: string, id: string) {
+export async function deleteDraft(firmId: string, id: string) {
   await prisma.$transaction(async (tx) => {
-    const inv = await lockInvoice(tx, userId, id);
+    const inv = await lockInvoice(tx, firmId, id);
     if (inv.status !== "draft") throw new ConflictError("An issued invoice can't be deleted. Void it instead.");
     await tx.invoice.delete({ where: { id } });
   });
@@ -290,33 +290,32 @@ async function buildSnapshot(tx: Tx, inv: Invoice, profile: BillingProfile): Pro
 /** The frozen snapshot of an issued invoice, or the current details for a draft. */
 export async function snapshotFor(inv: Invoice): Promise<Snapshot> {
   if (inv.status !== "draft") return inv.snapshot as unknown as Snapshot;
-  return buildSnapshot(prisma, inv, await getProfile(inv.userId));
+  return buildSnapshot(prisma, inv, await getProfile(inv.firmId));
 }
 
 /** Draft → issued: takes the next number of the financial year, freezes details, plans follow-ups. */
-export async function issueInvoice(userId: string, id: string, now = new Date()) {
+export async function issueInvoice(firmId: string, timeZone: string, id: string, now = new Date()) {
   return prisma.$transaction(async (tx) => {
-    const inv = await lockInvoice(tx, userId, id);
+    const inv = await lockInvoice(tx, firmId, id);
     if (inv.status !== "draft") throw new ConflictError("This invoice has already been issued.");
-    const [profile, user, lineCount] = await Promise.all([
-      getProfile(userId, tx),
-      tx.user.findUniqueOrThrow({ where: { id: userId }, select: { timezone: true } }),
+    const [profile, lineCount] = await Promise.all([
+      getProfile(firmId, tx),
       tx.invoiceLine.count({ where: { invoiceId: id } }),
     ]);
     if (!profile.firmName) throw new ValidationError("Add your firm's name in Billing settings before issuing.");
     if (!inv.clientId) throw new ValidationError("Choose a client before issuing.");
     if (!lineCount) throw new ValidationError("Add at least one line before issuing.");
 
-    const issueYmd = inv.issueDate ? ymdOf(inv.issueDate) : ymdIn(now, user.timezone);
+    const issueYmd = inv.issueDate ? ymdOf(inv.issueDate) : ymdIn(now, timeZone);
     const dueYmd = inv.dueDate ? ymdOf(inv.dueDate) : addDays(issueYmd, profile.paymentTermsDays);
     if (dueYmd < issueYmd) throw new ValidationError("The due date is before the issue date.");
 
     // Consecutive numbers per financial year: one counter row, locked until commit.
     const fy = financialYear(dateOnly(issueYmd), "UTC");
-    await tx.$executeRaw`INSERT INTO "InvoiceCounter" ("userId", "fy", "next") VALUES (${userId}, ${fy}, 1) ON CONFLICT DO NOTHING`;
+    await tx.$executeRaw`INSERT INTO "InvoiceCounter" ("firmId", "fy", "next") VALUES (${firmId}, ${fy}, 1) ON CONFLICT DO NOTHING`;
     const [{ next }] = await tx.$queryRaw<{ next: number }[]>`
-      SELECT "next" FROM "InvoiceCounter" WHERE "userId" = ${userId} AND "fy" = ${fy} FOR UPDATE`;
-    await tx.$executeRaw`UPDATE "InvoiceCounter" SET "next" = "next" + 1 WHERE "userId" = ${userId} AND "fy" = ${fy}`;
+      SELECT "next" FROM "InvoiceCounter" WHERE "firmId" = ${firmId} AND "fy" = ${fy} FOR UPDATE`;
+    await tx.$executeRaw`UPDATE "InvoiceCounter" SET "next" = "next" + 1 WHERE "firmId" = ${firmId} AND "fy" = ${fy}`;
     const number = `${profile.invoicePrefix}/${fy}/${String(next).padStart(3, "0")}`;
 
     const snapshot = await buildSnapshot(tx, inv, profile);
@@ -329,7 +328,7 @@ export async function issueInvoice(userId: string, id: string, now = new Date())
     if (totals.total <= 0n) throw new ValidationError("The invoice total must be more than zero.");
 
     const followUps = profile.followUpDays
-      .map((d) => zonedTime(addDays(dueYmd, d), ALL_DAY_HOUR, 0, user.timezone))
+      .map((d) => zonedTime(addDays(dueYmd, d), ALL_DAY_HOUR, 0, timeZone))
       .filter((at) => at > now);
     await tx.invoiceFollowUp.createMany({ data: followUps.map((dueAt) => ({ invoiceId: id, dueAt })) });
 
@@ -355,9 +354,9 @@ export async function issueInvoice(userId: string, id: string, now = new Date())
  * Void keeps the number (it was issued) but frees the billed work, returns any payments applied
  * to the client's retainer balance, and cancels pending follow-ups.
  */
-export async function voidInvoice(userId: string, id: string, reason: string | null) {
+export async function voidInvoice(firmId: string, id: string, reason: string | null) {
   return prisma.$transaction(async (tx) => {
-    const inv = await lockInvoice(tx, userId, id);
+    const inv = await lockInvoice(tx, firmId, id);
     if (inv.status === "draft") throw new ConflictError("Delete a draft instead of voiding it.");
     if (inv.status === "void") throw new ConflictError("This invoice is already void.");
     await tx.paymentAllocation.deleteMany({ where: { invoiceId: id } });
@@ -388,12 +387,12 @@ export async function refreshPaid(tx: Tx, invoiceId: string) {
 const balanceOf = (inv: Pick<Invoice, "total" | "amountPaid">) => inv.total - inv.amountPaid;
 
 /** A client's money received but not applied to any invoice. */
-export async function retainerBalance(tx: Tx, userId: string, clientId: string): Promise<bigint> {
+export async function retainerBalance(tx: Tx, firmId: string, clientId: string): Promise<bigint> {
   const rows = await tx.$queryRaw<{ balance: bigint | null }[]>`
     SELECT COALESCE(SUM(p."amount"), 0) - COALESCE((
       SELECT SUM(a."amount") FROM "PaymentAllocation" a JOIN "Payment" q ON q."id" = a."paymentId"
-      WHERE q."userId" = ${userId} AND q."clientId" = ${clientId}), 0) AS balance
-    FROM "Payment" p WHERE p."userId" = ${userId} AND p."clientId" = ${clientId}`;
+      WHERE q."firmId" = ${firmId} AND q."clientId" = ${clientId}), 0) AS balance
+    FROM "Payment" p WHERE p."firmId" = ${firmId} AND p."clientId" = ${clientId}`;
   return BigInt(rows[0]?.balance ?? 0n);
 }
 
@@ -402,14 +401,14 @@ export async function retainerBalance(tx: Tx, userId: string, clientId: string):
  * anything left (or all of it, without an invoice) is the client's retainer balance.
  */
 export async function recordPayment(
-  userId: string,
+  firmId: string,
   p: { clientId: string | null; invoiceId: string | null; amount: bigint; date: Date; method: string; reference: string | null; externalId?: string }
 ) {
   return prisma.$transaction(async (tx) => {
     let clientId = p.clientId;
     let inv: Invoice | null = null;
     if (p.invoiceId) {
-      inv = await lockInvoice(tx, userId, p.invoiceId);
+      inv = await lockInvoice(tx, firmId, p.invoiceId);
       if (!(OPEN_STATUSES as readonly string[]).includes(inv.status)) {
         throw new ConflictError(inv.status === "paid" ? "This invoice is already paid." : "Payments can only be recorded against an issued invoice.");
       }
@@ -418,7 +417,7 @@ export async function recordPayment(
     }
     if (!clientId) throw new ValidationError("Choose the client who paid.");
     const payment = await tx.payment.create({
-      data: { userId, clientId, amount: p.amount, date: p.date, method: p.method, reference: p.reference, externalId: p.externalId },
+      data: { firmId, clientId, amount: p.amount, date: p.date, method: p.method, reference: p.reference, externalId: p.externalId },
     });
     if (inv) {
       const apply = p.amount < balanceOf(inv) ? p.amount : balanceOf(inv);
@@ -430,15 +429,15 @@ export async function recordPayment(
 }
 
 /** Apply the client's retainer balance (oldest payments first) to an invoice. */
-export async function applyRetainer(userId: string, invoiceId: string, max?: bigint) {
+export async function applyRetainer(firmId: string, invoiceId: string, max?: bigint) {
   return prisma.$transaction(async (tx) => {
-    const inv = await lockInvoice(tx, userId, invoiceId);
+    const inv = await lockInvoice(tx, firmId, invoiceId);
     if (!(OPEN_STATUSES as readonly string[]).includes(inv.status)) throw new ConflictError("Only an unpaid issued invoice can take a retainer.");
     if (!inv.clientId) throw new ValidationError("This invoice has no client.");
     // Lock the client's payments so two invoices can't spend the same retainer.
-    await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "userId" = ${userId} AND "clientId" = ${inv.clientId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "firmId" = ${firmId} AND "clientId" = ${inv.clientId} FOR UPDATE`;
     const payments = await tx.payment.findMany({
-      where: { userId, clientId: inv.clientId },
+      where: { firmId, clientId: inv.clientId },
       orderBy: { date: "asc" },
       include: { allocations: { select: { amount: true } } },
     });
@@ -460,12 +459,12 @@ export async function applyRetainer(userId: string, invoiceId: string, max?: big
 }
 
 /** Undo a payment recorded by mistake: its allocations go, and the invoices are recomputed. */
-export async function deletePayment(userId: string, id: string) {
+export async function deletePayment(firmId: string, id: string) {
   return prisma.$transaction(async (tx) => {
-    const pay = await tx.payment.findFirst({ where: { id, userId }, include: { allocations: true } });
+    const pay = await tx.payment.findFirst({ where: { id, firmId }, include: { allocations: true } });
     if (!pay) throw new NotFoundError("Payment not found");
     const invoiceIds = [...new Set(pay.allocations.map((a) => a.invoiceId))];
-    for (const iid of invoiceIds) await lockInvoice(tx, userId, iid);
+    for (const iid of invoiceIds) await lockInvoice(tx, firmId, iid);
     await tx.payment.delete({ where: { id } });
     for (const iid of invoiceIds) await refreshPaid(tx, iid);
   });

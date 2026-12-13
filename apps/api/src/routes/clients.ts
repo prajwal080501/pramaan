@@ -2,12 +2,14 @@ import { Router, type Request, type Response, type NextFunction, type RequestHan
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/requireAuth.js";
+import { ForbiddenError, ctx, requirePermission, spaceVisibleWhere } from "../lib/access.js";
 import { GSTIN_RE, GST_STATES } from "../lib/billing/tax.js";
 import { ConflictError, NotFoundError, ValidationError, defined, email, oneOf, phone, str } from "../lib/validate.js";
 
 /**
- * A user's clients. Every query is scoped by userId; a client of another user is a 404.
- * Matters link to a client with Space.clientId (see resolveClientId).
+ * The firm's clients. Every query is scoped by firmId; another firm's client is a 404.
+ * Matters link to a client with Space.clientId (see resolveClientId); matter lists here only
+ * include the matters the user can see.
  */
 
 export const CLIENT_TYPES = ["individual", "organisation"] as const;
@@ -23,19 +25,20 @@ export const handle =
       if (err instanceof ValidationError) res.status(400).json({ error: err.message });
       else if (err instanceof NotFoundError) res.status(404).json({ error: err.message });
       else if (err instanceof ConflictError) res.status(409).json({ error: err.message });
+      else if (err instanceof ForbiddenError) res.status(403).json({ error: err.message });
       else next(err);
     }
   };
 
 /**
  * `clientId` from a request body: undefined (leave unchanged), null (unlink), or the id of a
- * client this user owns. Anything else is a 404, so nobody can attach someone else's client.
+ * client of this firm. Anything else is a 404, so nobody can attach another firm's client.
  */
-export async function resolveClientId(userId: string, raw: unknown): Promise<string | null | undefined> {
+export async function resolveClientId(firmId: string, raw: unknown): Promise<string | null | undefined> {
   if (raw === undefined) return undefined;
   if (raw === null || raw === "") return null;
   if (typeof raw !== "string") throw new ValidationError("clientId must be text");
-  const client = await prisma.client.findFirst({ where: { id: raw, userId }, select: { id: true } });
+  const client = await prisma.client.findFirst({ where: { id: raw, firmId }, select: { id: true } });
   if (!client) throw new NotFoundError("Client not found");
   return client.id;
 }
@@ -61,17 +64,18 @@ function clientFields(b: Record<string, unknown>, creating: boolean) {
 }
 
 export const clientsRouter = Router();
-clientsRouter.use(requireAuth);
+clientsRouter.use(requireAuth, requirePermission("clients"));
 
 /** List or search (?q=) the user's clients, A–Z, with matter and overdue counts. Paged by ?cursor=. */
 clientsRouter.get(
   "/",
   handle(async (req, res) => {
-    const userId = req.session!.userId;
+    const c = ctx(req);
+    const visible = spaceVisibleWhere(c);
     const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 100) : "";
     const cursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
     const where: Prisma.ClientWhereInput = {
-      userId,
+      firmId: c.firmId,
       ...(q
         ? {
             OR: ["name", "contactPerson", "email", "phone"].map((field) => ({
@@ -92,9 +96,9 @@ clientsRouter.get(
     const ids = page.map((c) => c.id);
     const [open, overdue] = ids.length
       ? await Promise.all([
-          prisma.space.groupBy({ by: ["clientId"], where: { clientId: { in: ids }, status: "open" }, _count: true }),
+          prisma.space.groupBy({ by: ["clientId"], where: { AND: [visible, { clientId: { in: ids }, status: "open" }] }, _count: true }),
           prisma.reminder.findMany({
-            where: { status: "open", dueAt: { lt: new Date() }, space: { clientId: { in: ids } } },
+            where: { status: "open", dueAt: { lt: new Date() }, space: { AND: [visible, { clientId: { in: ids } }] } },
             select: { space: { select: { clientId: true } } },
           }),
         ])
@@ -119,7 +123,7 @@ clientsRouter.post(
   "/",
   handle(async (req, res) => {
     const fields = clientFields(req.body ?? {}, true);
-    const client = await prisma.client.create({ data: { ...fields, name: fields.name!, userId: req.session!.userId } });
+    const client = await prisma.client.create({ data: { ...fields, name: fields.name!, firmId: ctx(req).firmId, userId: ctx(req).userId } });
     res.status(201).json(client);
   })
 );
@@ -128,11 +132,12 @@ clientsRouter.post(
 clientsRouter.get(
   "/:id",
   handle<{ id: string }>(async (req, res) => {
-    const client = await prisma.client.findFirst({ where: { id: req.params.id, userId: req.session!.userId } });
+    const c = ctx(req);
+    const client = await prisma.client.findFirst({ where: { id: req.params.id, firmId: c.firmId } });
     if (!client) throw new NotFoundError("Client not found");
 
     const spaces = await prisma.space.findMany({
-      where: { clientId: client.id },
+      where: { AND: [spaceVisibleWhere(c), { clientId: client.id }] },
       orderBy: { createdAt: "desc" },
       select: { id: true, name: true, matterNumber: true, status: true, court: true, caseNumber: true },
     });
@@ -164,7 +169,7 @@ clientsRouter.patch(
   "/:id",
   handle<{ id: string }>(async (req, res) => {
     const data = clientFields(req.body ?? {}, false);
-    const { count } = await prisma.client.updateMany({ where: { id: req.params.id, userId: req.session!.userId }, data });
+    const { count } = await prisma.client.updateMany({ where: { id: req.params.id, firmId: ctx(req).firmId }, data });
     if (!count) throw new NotFoundError("Client not found");
     res.json(await prisma.client.findUnique({ where: { id: req.params.id } }));
   })
@@ -174,8 +179,7 @@ clientsRouter.patch(
 clientsRouter.delete(
   "/:id",
   handle<{ id: string }>(async (req, res) => {
-    const userId = req.session!.userId;
-    const client = await prisma.client.findFirst({ where: { id: req.params.id, userId }, include: { _count: { select: { spaces: true } } } });
+    const client = await prisma.client.findFirst({ where: { id: req.params.id, firmId: ctx(req).firmId }, include: { _count: { select: { spaces: true } } } });
     if (!client) throw new NotFoundError("Client not found");
     await prisma.client.delete({ where: { id: client.id } });
     res.json({ success: true, unlinkedMatters: client._count.spaces });

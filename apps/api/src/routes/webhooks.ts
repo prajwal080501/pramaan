@@ -6,7 +6,7 @@ import { verifyWebhookSignature } from "../lib/billing/razorpay.js";
 import { recordPayment } from "../lib/billing/invoices.js";
 
 /**
- * Razorpay webhook, one URL per firm (/api/webhooks/razorpay/:userId) because each firm has its
+ * Razorpay webhook, one URL per firm (/api/webhooks/razorpay/:firmId) because each firm has its
  * own Razorpay account and webhook secret. No session: the HMAC signature over the raw body is
  * the authentication. A replayed event finds Payment.externalId taken and records nothing.
  */
@@ -21,8 +21,8 @@ interface RazorpayEvent {
   };
 }
 
-webhooksRouter.post("/razorpay/:userId", express.raw({ type: "*/*", limit: "256kb" }), async (req, res) => {
-  const profile = await prisma.billingProfile.findUnique({ where: { userId: req.params.userId } });
+webhooksRouter.post("/razorpay/:firmId", express.raw({ type: "*/*", limit: "256kb" }), async (req, res) => {
+  const profile = await prisma.billingProfile.findUnique({ where: { firmId: req.params.firmId } });
   if (!profile?.razorpayWebhookSecretEnc || !Buffer.isBuffer(req.body)) {
     res.status(404).json({ error: "Not found" });
     return;
@@ -50,8 +50,8 @@ webhooksRouter.post("/razorpay/:userId", express.raw({ type: "*/*", limit: "256k
     res.status(400).json({ error: "Missing payment details" });
     return;
   }
-  const userId = profile.userId;
-  const inv = await prisma.invoice.findFirst({ where: { id: invoiceId, userId }, select: { id: true, clientId: true } });
+  const firmId = profile.firmId;
+  const inv = await prisma.invoice.findFirst({ where: { id: invoiceId, firmId }, select: { id: true, clientId: true } });
   if (!inv) {
     res.json({ ignored: true });
     return;
@@ -70,11 +70,11 @@ webhooksRouter.post("/razorpay/:userId", express.raw({ type: "*/*", limit: "256k
     externalId: pay.id,
   };
   try {
-    await recordPayment(userId, { ...base, invoiceId: inv.id });
+    await recordPayment(firmId, { ...base, invoiceId: inv.id });
   } catch (err) {
     if (err instanceof ConflictError) {
       // Paid or voided meanwhile: keep the money as the client's retainer balance.
-      await recordPayment(userId, { ...base, invoiceId: null }).catch((e) => {
+      await recordPayment(firmId, { ...base, invoiceId: null }).catch((e) => {
         if (!String(e?.code).startsWith("P2002")) throw e;
       });
     } else if ((err as { code?: string }).code === "P2002") {

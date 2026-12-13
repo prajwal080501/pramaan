@@ -5,13 +5,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { FormError, GroupedSection, Icons, Modal, ModalHeader, SheetFooter, Spinner, Toggle, btnPrimary, btnSecondary, rowInputClass } from "./ui";
 import { KIND_LABEL, api, formatDue, isOverdue, type UpcomingReminder } from "@/lib/matter";
+import { ROLE_LABEL, type Me } from "@/lib/team";
+import { TeamSheet } from "./TeamSheet";
 
-export interface Me {
-  email: string;
-  name: string | null;
-  timezone: string;
-  emailReminders: boolean;
-}
+export type { Me };
 
 /* ---------- Bell: overdue badge + popover of what is coming up ---------- */
 
@@ -122,6 +119,7 @@ function zones(current: string): string[] {
 }
 
 export function SettingsSheet({ me, onClose, onSaved }: { me: Me; onClose: () => void; onSaved: (me: Me) => void }) {
+  const [showTeam, setShowTeam] = useState(false);
   const [timezone, setTimezone] = useState(me.timezone);
   const [emailReminders, setEmailReminders] = useState(me.emailReminders);
   const [saving, setSaving] = useState(false);
@@ -140,12 +138,45 @@ export function SettingsSheet({ me, onClose, onSaved }: { me: Me; onClose: () =>
     }
   }
 
+  async function switchFirm(firmId: string) {
+    try {
+      await api<Me>("/auth/switch-firm", { method: "POST", body: { firmId } });
+      window.location.replace(new URL("/dashboard", window.location.origin)); // full reload: every page refetches for the new firm
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not switch");
+    }
+  }
+
+  if (showTeam) return <TeamSheet onClose={() => setShowTeam(false)} />;
+
   return (
     <Modal onClose={onClose} className="max-w-md">
       <ModalHeader title="Settings" subtitle={me.email} onClose={onClose} />
       <form onSubmit={save}>
-        <div className="bg-grouped px-4 py-4">
+        <div className="space-y-5 bg-grouped px-4 py-4">
           <FormError message={error} />
+          {me.firm && (
+            <GroupedSection title="Firm">
+              <button type="button" onClick={() => setShowTeam(true)} className="flex min-h-11 w-full items-center gap-3 px-4 py-1.5 text-left hover:bg-black/[0.03]">
+                <Icons.Users className="h-[18px] w-[18px] text-brand-600" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] text-label">{me.firm.name}</span>
+                  <span className="block text-[12px] text-label-2">{me.role ? ROLE_LABEL[me.role] : ""} · Team and invitations</span>
+                </span>
+                <Icons.ChevronRight className="h-4 w-4 text-label-3" />
+              </button>
+              {me.firms.length > 1 && (
+                <label className="flex min-h-11 items-center gap-4 px-4 py-1.5">
+                  <span className="w-24 shrink-0 text-[15px] text-label">Working in</span>
+                  <select value={me.firm.id} onChange={(e) => switchFirm(e.target.value)} className={`${rowInputClass} cursor-pointer appearance-none text-brand-600 [text-align-last:right]`}>
+                    {me.firms.map((f) => (
+                      <option key={f.id} value={f.id}>{f.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </GroupedSection>
+          )}
           <GroupedSection title="Reminders" footer={`Emails go to ${me.email}. They contain the reminder and matter name, never document text.`}>
             <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-1.5">
               <span className="text-[15px] text-label">Email reminders</span>

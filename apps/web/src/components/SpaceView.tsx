@@ -11,6 +11,7 @@ import DocumentPanel from "./DocumentPanel";
 import ChatPanel, { type ChatHandle } from "./ChatPanel";
 import PdfViewer from "./PdfViewer";
 import ChunkViewer from "./ChunkViewer";
+import { useMe } from "./MeProvider";
 
 type Tab = "chat" | "matter" | "reminders" | "billing";
 const TABS: Tab[] = ["chat", "matter", "reminders", "billing"];
@@ -28,7 +29,11 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
   const router = useRouter();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab") as Tab | null;
-  const tab: Tab = tabParam && TABS.includes(tabParam) ? tabParam : "chat";
+  const { me, can } = useMe();
+  // Accounts has no documents or chat; staff see billing for their own time only.
+  const allowed = TABS.filter((t) => (t === "chat" ? can("chat") : t === "billing" ? can("billing") || can("billing.time") : true));
+  const home: Tab = !me || can("chat") ? "chat" : "matter";
+  const tab: Tab = tabParam && allowed.includes(tabParam) ? tabParam : home;
 
   const [viewingDoc, setViewingDoc] = useState<{
     id: string;
@@ -52,7 +57,7 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
   }, [spaceId, tab]);
 
   // Tabs live in the URL so Back returns to the previous tab and links can open a tab directly.
-  const selectTab = (next: Tab) => router.push(next === "chat" ? `/space/${spaceId}` : `/space/${spaceId}?tab=${next}`, { scroll: false });
+  const selectTab = (next: Tab) => router.push(next === home ? `/space/${spaceId}` : `/space/${spaceId}?tab=${next}`, { scroll: false });
 
   return (
     <div className={`flex flex-col gap-3 animate-fade-in ${tab === "chat" ? "lg:h-[calc(100dvh-5.75rem)]" : ""}`}>
@@ -63,7 +68,7 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
           onChange={selectTab}
           className="w-full sm:w-auto"
           options={[
-            { value: "chat", label: "Chat" },
+            ...(allowed.includes("chat") ? [{ value: "chat" as const, label: "Chat" }] : []),
             { value: "matter", label: "Matter" },
             {
               value: "reminders",
@@ -78,12 +83,13 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
                 </>
               ),
             },
-            { value: "billing", label: "Billing" },
+            ...(allowed.includes("billing") ? [{ value: "billing" as const, label: can("billing") ? "Billing" : "Time" }] : []),
           ]}
         />
       </SpaceHeader>
 
       {/* Chat stays mounted (hidden) so a streaming answer survives a tab switch. */}
+      {allowed.includes("chat") && (
       <div className={`min-h-0 flex-1 flex-col gap-3 lg:flex-row ${tab === "chat" ? "flex" : "hidden"}`}>
         <div className="flex h-[26rem] flex-col lg:h-auto lg:min-h-0 lg:w-2/5">
           <DocumentPanel
@@ -97,6 +103,7 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
           <ChatPanel ref={chat} spaceId={spaceId} onOpenSource={setViewingDoc} />
         </div>
       </div>
+      )}
 
       {tab === "matter" && (
         <MatterPanel

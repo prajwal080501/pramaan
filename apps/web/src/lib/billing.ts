@@ -123,6 +123,8 @@ export interface UnbilledItem {
 }
 
 export interface SpaceBilling {
+  /** Staff: only their own time entries are returned. */
+  limited?: boolean;
   fees: FeeItem[];
   time: TimeEntry[];
   expenses: Expense[];

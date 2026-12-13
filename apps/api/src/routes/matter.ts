@@ -3,10 +3,11 @@ import { prisma } from "../lib/prisma.js";
 import { ALL_DAY_HOUR, REMINDER_KINDS, isYmd, syncAlerts, zonedTime } from "../lib/reminders.js";
 import { NotFoundError, ValidationError, bool, date, defined, email, offsets, oneOf, phone, str } from "../lib/validate.js";
 import { resolveClientId } from "./clients.js";
+import { ctx, resolveMemberId } from "../lib/access.js";
 
 /**
  * Matter management inside a space: details, parties, reminders and tasks.
- * Mounted behind loadOwnedSpace (routes/spaces.ts), so req.params.id is a space the user owns.
+ * Mounted behind loadSpace (routes/spaces.ts), so req.params.id is a matter the user can see.
  * Every child lookup is `where: { id, spaceId }`: an id from another space is a 404.
  */
 
@@ -52,6 +53,10 @@ const matterSelect = {
   matterNumber: true,
   clientId: true,
   client: { select: { id: true, name: true, type: true } },
+  /** Access: restricted matters are seen only by members, the creator and admins. */
+  restricted: true,
+  userId: true,
+  members: { select: { user: { select: { id: true, name: true, email: true } } } },
   practiceArea: true,
   status: true,
   openedAt: true,
@@ -75,7 +80,7 @@ matterRouter.patch(
     const data = defined({
       name: str(b, "name", { max: 120 }) ?? undefined, // name can be changed, never cleared
       matterNumber: str(b, "matterNumber", { max: 60 }),
-      clientId: await resolveClientId(req.session!.userId, b.clientId),
+      clientId: await resolveClientId(ctx(req).firmId, b.clientId),
       practiceArea: str(b, "practiceArea", { max: 80 }),
       status: oneOf(b, "status", MATTER_STATUSES),
       openedAt: date(b, "openedAt"),
@@ -185,8 +190,7 @@ async function dueFields(req: Request<P>, creating: boolean) {
   const allDay = bool(b, "allDay");
   if (allDay) {
     if (!isYmd(b.date)) throw new ValidationError("date (YYYY-MM-DD) is required for an all-day reminder");
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.session!.userId }, select: { timezone: true } });
-    return { allDay: true, dueAt: zonedTime(b.date, ALL_DAY_HOUR, 0, user.timezone) };
+    return { allDay: true, dueAt: zonedTime(b.date, ALL_DAY_HOUR, 0, ctx(req).timeZone) };
   }
   const dueAt = date(b, "dueAt", creating && allDay === undefined) ?? undefined;
   if (allDay === false && !dueAt) throw new ValidationError("dueAt is required");
@@ -201,6 +205,7 @@ async function reminderFields(req: Request<P>, creating: boolean) {
       notes: str(b, "notes", { max: 4000 }),
       kind: oneOf(b, "kind", REMINDER_KINDS),
       alertOffsets: offsets(b, "alertOffsets"),
+      assigneeId: await resolveMemberId(ctx(req).firmId, b.assigneeId),
     }),
     ...(await dueFields(req, creating)),
   };
@@ -212,6 +217,7 @@ remindersRouter.get(
     const rows = await prisma.reminder.findMany({
       where: { spaceId: req.params.id, status: { in: ["open", "done", "suggested"] } },
       orderBy: { dueAt: "asc" },
+      include: { assignee: { select: { id: true, name: true, email: true } } },
     });
     res.json(await withSourceNames(req.params.id, rows));
   })
@@ -224,7 +230,8 @@ remindersRouter.post(
     if (!fields.dueAt) throw new ValidationError("dueAt is required");
     const reminder = await prisma.$transaction(async (tx) => {
       const r = await tx.reminder.create({
-        data: { ...fields, title: fields.title!, dueAt: fields.dueAt!, spaceId: req.params.id },
+        // Assigned to whoever adds it unless they pick someone; alerts go to the assignee.
+        data: { assigneeId: ctx(req).userId, ...fields, title: fields.title!, dueAt: fields.dueAt!, spaceId: req.params.id },
       });
       await syncAlerts(tx, r.id);
       return r;

@@ -15,6 +15,7 @@ import {
 } from "./ui";
 import { PartySheet, ReminderSheet } from "./MatterSheets";
 import ClientPicker from "./ClientPicker";
+import { AccessRow } from "./AccessSheet";
 import Link from "next/link";
 import {
   ROLES,
@@ -220,6 +221,8 @@ export default function MatterPanel({
               </>
             )}
           </GroupedSection>
+
+          {!editing && <AccessRow matter={matter} onChanged={() => setVersion((v) => v + 1)} />}
 
           <GroupedSection title="Description">
             {editing ? (

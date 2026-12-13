@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ClientSheet from "./ClientSheet";
 import { useQuickCreate } from "./QuickCreate";
+import { useMe } from "./MeProvider";
 import { GST_STATES, fmtDate, money, statusOf, type ClientBilling } from "@/lib/billing";
 import { EmptyRow, GroupedSection, Icons, InfoRow, Spinner, StatusDot, button } from "./ui";
 import {
@@ -26,6 +27,7 @@ export default function ClientView({ params }: { params: Promise<{ id: string }>
   const { newSpace, newInvoice, recordPayment } = useQuickCreate();
   const [billing, setBilling] = useState<ClientBilling | null>(null);
   const [billingVersion, setBillingVersion] = useState(0);
+  const canBilling = useMe().can("billing");
   const [client, setClient] = useState<ClientDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -42,13 +44,14 @@ export default function ClientView({ params }: { params: Promise<{ id: string }>
 
   useEffect(() => {
     let ignore = false;
+    if (!canBilling) return;
     api<ClientBilling>(`/billing/clients/${id}`)
       .then((b) => !ignore && setBilling(b))
       .catch(() => {});
     return () => {
       ignore = true;
     };
-  }, [id, billingVersion]);
+  }, [id, billingVersion, canBilling]);
 
   if (missing) {
     return (
@@ -168,6 +171,7 @@ export default function ClientView({ params }: { params: Promise<{ id: string }>
           )}
         </GroupedSection>
 
+{canBilling && (
         <GroupedSection
           title="Billing"
           action={
@@ -217,6 +221,7 @@ export default function ClientView({ params }: { params: Promise<{ id: string }>
             </>
           )}
         </GroupedSection>
+        )}
 
         {client.reminders.length > 0 && (
           <GroupedSection title="Upcoming">

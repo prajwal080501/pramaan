@@ -26,6 +26,7 @@ import { findFeesAndReceipts, storeFeeSuggestions } from "../lib/billing/fees.js
 import { financialYear } from "../lib/billing/fy.js";
 import { receivablesSummary } from "../lib/billing/insight.js";
 import { markReadyFollowUps } from "../lib/billing/followups.js";
+import { createFirmFor } from "../lib/access.js";
 
 const API = process.env.API_URL ?? "http://localhost:4000";
 const p = new PrismaClient();
@@ -42,12 +43,27 @@ const contract = (salary: string) =>
   `| Component | Annual Value (INR) |\n| --- | --- |\n| Base Salary | ${salary} |\n\n` +
   `<!-- page: 2 -->\n\n## Notice Period\n\nEither party may terminate with 60 days written notice.`;
 
-const user = await p.user.create({
-  data: { email: `versioning-check-${Date.now()}@test.invalid`, passwordHash: "unused" },
-});
+/** A throwaway user with a firm of their own (as admin), like a fresh signup. */
+async function newUser(prefix: string) {
+  return p.$transaction(async (tx) => {
+    const u = await tx.user.create({ data: { email: `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@test.invalid`, passwordHash: "unused" } });
+    const firm = await createFirmFor(tx, u.id, `${prefix} firm`);
+    return { ...u, firmId: firm.id };
+  });
+}
+/** Delete a user and every firm where they are the only member. */
+async function dropUser(id: string) {
+  const firms = await p.membership.findMany({ where: { userId: id }, select: { firmId: true } });
+  for (const { firmId } of firms) {
+    if ((await p.membership.count({ where: { firmId } })) === 1) await p.firm.delete({ where: { id: firmId } });
+  }
+  await p.user.deleteMany({ where: { id } });
+}
+
+const user = await newUser("versioning-check");
 
 try {
-  const space = await p.space.create({ data: { name: "versioning-check", userId: user.id } });
+  const space = await p.space.create({ data: { name: "versioning-check", userId: user.id, firmId: user.firmId } });
   const cookie = `token=${await signToken({ userId: user.id, email: user.email })}`;
   const api = (path: string, init: RequestInit = {}) =>
     fetch(`${API}/api/spaces/${space.id}${path}`, { ...init, headers: { ...(init.headers ?? {}), cookie } });
@@ -87,7 +103,7 @@ try {
   const v1Chunk = await p.chunk.findFirstOrThrow({ where: { documentId: v1.id }, select: { id: true } });
   await p.chatMessage.create({
     data: {
-      spaceId: space.id,
+      userId: user.id, spaceId: space.id,
       role: "assistant",
       content: "The salary is INR 10,00,000 [S1].",
       citations: JSON.stringify([
@@ -165,7 +181,7 @@ try {
   );
 
   // 7. Another user cannot see this space's documents.
-  const outsider = await p.user.create({ data: { email: `outsider-${Date.now()}@test.invalid`, passwordHash: "unused" } });
+  const outsider = await newUser("outsider");
   const outsiderCookie = `token=${await signToken({ userId: outsider.id, email: outsider.email })}`;
   const denied = await fetch(`${API}/api/spaces/${space.id}/documents`, { headers: { cookie: outsiderCookie } });
   check(denied.status === 404, `another user gets 404 (got ${denied.status})`);
@@ -174,7 +190,7 @@ try {
   fake.append("file", new Blob(["just text, not a PDF"], { type: "application/pdf" }), "renamed.pdf");
   const rejected = await api("/documents", { method: "POST", body: fake });
   check(rejected.status === 400, `a non-PDF named .pdf is rejected (got ${rejected.status})`);
-  await p.user.delete({ where: { id: outsider.id } });
+  await dropUser(outsider.id);
 
   // 8. Deleting a document redacts every answer generated from it, cited or not.
   const docA = await createVersion(1);
@@ -186,13 +202,13 @@ try {
   const cite = (docId: string) =>
     JSON.stringify([{ sourceId: "S1", chunkId: "x", documentId: docId, docName: "x", page: 1, snippet: "secret" }]);
   const usedNotCited = await p.chatMessage.create({
-    data: { spaceId: space.id, role: "assistant", content: "Salary is 20,00,000.", citations: "[]", sourceDocumentIds: [docA.id] },
+    data: { userId: user.id, spaceId: space.id, role: "assistant", content: "Salary is 20,00,000.", citations: "[]", sourceDocumentIds: [docA.id] },
   });
   const citedOldStyle = await p.chatMessage.create({
-    data: { spaceId: space.id, role: "assistant", content: "Salary is 20,00,000 [S1].", citations: cite(docA.id) },
+    data: { userId: user.id, spaceId: space.id, role: "assistant", content: "Salary is 20,00,000 [S1].", citations: cite(docA.id) },
   });
   const otherDoc = await p.chatMessage.create({
-    data: { spaceId: space.id, role: "assistant", content: "Salary is 30,00,000 [S1].", citations: cite(docB.id), sourceDocumentIds: [docB.id] },
+    data: { userId: user.id, spaceId: space.id, role: "assistant", content: "Salary is 30,00,000 [S1].", citations: cite(docB.id), sourceDocumentIds: [docB.id] },
   });
   const delA = await (await api(`/documents/${docA.id}`, { method: "DELETE" })).json();
   check(delA.redactedAnswers === 2, `deleting a document reports 2 redacted answers (got ${delA.redactedAnswers})`);
@@ -276,9 +292,9 @@ try {
   check(badParty.status === 400 && edited.phone === "+91 98765 43210" && edited.email === "anil@example.com", "parties: create, validate, update");
 
   // Access control: other users get 404, including for ids guessed under their own space.
-  const intruder = await p.user.create({ data: { email: `intruder-${Date.now()}@test.invalid`, passwordHash: "unused" } });
+  const intruder = await newUser("intruder");
   const intruderCookie = `token=${await signToken({ userId: intruder.id, email: intruder.email })}`;
-  const intruderSpace = await p.space.create({ data: { name: "intruder", userId: intruder.id } });
+  const intruderSpace = await p.space.create({ data: { name: "intruder", userId: intruder.id, firmId: intruder.firmId } });
   const statuses = [
     (await mApi("/parties", "GET", undefined, intruderCookie)).status,
     (await mApi("/matter", "GET", undefined, intruderCookie)).status,
@@ -568,7 +584,7 @@ try {
   const rp1 = await retainerPay.json();
   const rp2 = await retainerAgain.json();
   check(
-    rp1.payment.id === rp2.payment.id && (await p.payment.count({ where: { userId: user.id } })) === 1,
+    rp1.payment.id === rp2.payment.id && (await p.payment.count({ where: { firmId: user.firmId } })) === 1,
     "a retried payment with the same Idempotency-Key is recorded once"
   );
   const partial = await json(bApi("/payments", "POST", { invoiceId: draft.id, amount: 30000, date: "2026-12-10", method: "upi" }));
@@ -596,7 +612,7 @@ try {
     "follow-up preview shows the email and sends nothing"
   );
 
-  const summary = await receivablesSummary(user.id, new Date(Date.now() + 40 * 86_400_000));
+  const summary = await receivablesSummary(user.firmId, "Asia/Kolkata", { firmId: user.firmId }, new Date(Date.now() + 40 * 86_400_000));
   check(
     summary.aging["1-30"] === 2_000_000n && summary.aging.current === 100_000n && summary.outstanding === 2_100_000n &&
       summary.attention.length === 4,
@@ -635,7 +651,7 @@ try {
     payload: { payment_link: { entity: { reference_id: unpaid.id } }, payment: { entity: { id: "pay_check_1", amount: 500_000, created_at: 1_765_000_000 } } },
   });
   const hook = (sig: string) =>
-    fetch(`${API}/api/webhooks/razorpay/${user.id}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Razorpay-Signature": sig }, body: event });
+    fetch(`${API}/api/webhooks/razorpay/${user.firmId}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Razorpay-Signature": sig }, body: event });
   const goodSig = createHmac("sha256", hookSecret).update(event).digest("hex");
   const bad = await hook("0".repeat(64));
   const ok1 = await json(hook(goodSig));
@@ -665,9 +681,118 @@ try {
     "deleting a client keeps its issued invoices and their frozen details"
   );
 
-  await p.user.delete({ where: { id: intruder.id } });
+  // 13. Teams: invitations, roles, restricted matters, removing people.
+  const tApi = (path: string, method = "GET", body?: unknown, as = cookie) =>
+    fetch(`${API}/api${path}`, {
+      method,
+      headers: { ...(as ? { cookie: as } : {}), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  const teamUsers: string[] = [];
+  /** Invite someone to the admin's firm with `role` and accept as a new account; returns their cookie and id. */
+  const join = async (role: string) => {
+    const email = `${role}-${Date.now()}@test.invalid`;
+    const inv = await json(tApi("/team/invitations", "POST", { email, role }));
+    const token = String(inv.inviteUrl).split("/invite/")[1];
+    const accepted = await tApi(`/invitations/${token}/accept`, "POST", { name: `The ${role}`, password: "correct horse battery" }, "");
+    const set = accepted.headers.get("set-cookie") ?? "";
+    const who = await p.user.findUniqueOrThrow({ where: { email } });
+    teamUsers.push(who.id);
+    return { token, status: accepted.status, cookie: set.split(";")[0], id: who.id };
+  };
+
+  const info = await json(tApi(`/invitations/${(await json(tApi("/team/invitations", "POST", { email: `peek-${Date.now()}@test.invalid`, role: "lawyer" }))).inviteUrl.split("/invite/")[1]}`, "GET", undefined, ""));
+  const lawyer = await join("lawyer");
+  const lawyerSpaces = await json(tApi("/spaces", "GET", undefined, lawyer.cookie));
+  const lawyerClients = await json(tApi("/clients", "GET", undefined, lawyer.cookie));
+  const adminClients = await json(tApi("/clients"));
+  check(
+    info.firm.id === user.firmId && info.role === "lawyer" && lawyer.status === 201 && !!lawyer.cookie &&
+      lawyerSpaces.some((x: { id: string }) => x.id === created.id) && lawyerClients.clients.length > 0 &&
+      JSON.stringify(lawyerClients.clients.map((x: { id: string }) => x.id)) === JSON.stringify(adminClients.clients.map((x: { id: string }) => x.id)),
+    "an invited lawyer joins the firm and sees its matters and clients"
+  );
+  const reused = await tApi(`/invitations/${lawyer.token}/accept`, "POST", { password: "another password" }, "");
+  const expiring = await json(tApi("/team/invitations", "POST", { email: `late-${Date.now()}@test.invalid`, role: "staff" }));
+  await p.invitation.update({ where: { id: expiring.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+  const revoking = await json(tApi("/team/invitations", "POST", { email: `gone-${Date.now()}@test.invalid`, role: "staff" }));
+  await tApi(`/team/invitations/${revoking.id}`, "DELETE");
+  const lawyerInvites = await tApi("/team/invitations", "POST", { email: "x@test.invalid", role: "admin" }, lawyer.cookie);
+  check(
+    reused.status === 404 &&
+      (await tApi(`/invitations/${expiring.inviteUrl.split("/invite/")[1]}`, "GET", undefined, "")).status === 404 &&
+      (await tApi(`/invitations/${revoking.inviteUrl.split("/invite/")[1]}`, "GET", undefined, "")).status === 404 &&
+      lawyerInvites.status === 403,
+    "invitations work once, expire, can be withdrawn, and only admins send them"
+  );
+
+  const staff = await join("staff");
+  const accounts = await join("accounts");
+  const staffTime = await mApi("/billing/time", "POST", { minutes: 30, description: "Filed vakalatnama", rate: 0 }, staff.cookie);
+  const staffBilling = await json(mApi("/billing", "GET", undefined, staff.cookie));
+  check(
+    (await tApi("/billing/invoices", "GET", undefined, staff.cookie)).status === 403 &&
+      (await mApi("/billing/fees", "POST", { label: "x", kind: "fixed", amount: 1 }, staff.cookie)).status === 403 &&
+      staffTime.status === 201 && staffBilling.limited === true && staffBilling.time.length === 1 && staffBilling.invoices.length === 0,
+    "staff can log their own time but see no fees or invoices (403 on billing)"
+  );
+  check(
+    (await mApi("/chat", "GET", undefined, accounts.cookie)).status === 403 &&
+      (await mApi("/documents", "GET", undefined, accounts.cookie)).status === 403 &&
+      (await tApi("/spaces", "POST", { name: "x" }, accounts.cookie)).status === 403 &&
+      (await mApi("/matter", "GET", undefined, accounts.cookie)).status === 200 &&
+      (await tApi("/billing/invoices", "GET", undefined, accounts.cookie)).status === 200,
+    "accounts sees matters and billing, not documents or chat, and can't open matters"
+  );
+
+  await p.chatMessage.create({ data: { role: "user", content: "admin's private question", spaceId: created.id, userId: user.id } });
+  const lawyerChat = await json(mApi("/chat", "GET", undefined, lawyer.cookie));
+  check(Array.isArray(lawyerChat) && lawyerChat.length === 0, "each person has their own chat thread in a matter");
+
+  const restrictedBy = await mApi("/access", "PUT", { restricted: true, memberIds: [staff.id] }, staff.cookie);
+  const restricted = await json(mApi("/access", "PUT", { restricted: true, memberIds: [staff.id] }));
+  const lawyerAfter = await json(tApi("/spaces", "GET", undefined, lawyer.cookie));
+  check(
+    restrictedBy.status === 403 && restricted.restricted === true &&
+      (await mApi("/matter", "GET", undefined, lawyer.cookie)).status === 404 &&
+      !lawyerAfter.some((x: { id: string }) => x.id === created.id) &&
+      (await mApi("/matter", "GET", undefined, staff.cookie)).status === 200 &&
+      (await mApi("/matter")).status === 200 &&
+      (await tApi("/billing/invoices", "POST", { spaceId: created.id }, lawyer.cookie)).status === 404,
+    "a restricted matter is 404 to a lawyer not on it, visible to its member and to admins"
+  );
+  await mApi("/access", "PUT", { restricted: false, memberIds: [] });
+
+  const strangerAssign = await mApi("/reminders", "POST", { title: "x", dueAt: new Date(Date.now() + 86_400_000).toISOString(), assigneeId: intruder.id });
+  const forLawyer = await json(mApi("/reminders", "POST", { title: "Draft reply", kind: "deadline", dueAt: new Date(Date.now() + 86_400_000).toISOString(), assigneeId: lawyer.id }));
+  const removed = await tApi(`/team/members/${lawyer.id}`, "DELETE");
+  const reassigned = await p.reminder.findUnique({ where: { id: forLawyer.id } });
+  const afterRemoval = await tApi("/spaces", "GET", undefined, lawyer.cookie);
+  check(
+    strangerAssign.status === 404 && forLawyer.assigneeId === lawyer.id && removed.status === 200 &&
+      reassigned?.assigneeId === user.id && afterRemoval.status === 403 &&
+      (await p.space.findUnique({ where: { id: created.id } })) !== null,
+    "removing a member keeps the work, reassigns their reminders, and locks them out at once"
+  );
+  const demoteSelf = await tApi(`/team/members/${user.id}`, "PATCH", { role: "lawyer" });
+  const leaveSelf = await tApi(`/team/members/${user.id}`, "DELETE");
+  const promote = await tApi(`/team/members/${accounts.id}`, "PATCH", { role: "admin" });
+  const teamNow = await json(tApi("/team"));
+  check(
+    demoteSelf.status === 409 && leaveSelf.status === 409 && promote.status === 200 &&
+      teamNow.members.find((m: { id: string }) => m.id === accounts.id)?.role === "admin",
+    "the last admin can't step down or leave; admins can promote"
+  );
+  check(
+    (await p.invoiceCounter.count({ where: { firmId: user.firmId } })) >= 1 &&
+      (await p.invoiceCounter.count({ where: { firmId: intruder.firmId } })) === 0,
+    "invoice numbering is per firm"
+  );
+  for (const id of teamUsers) await p.user.delete({ where: { id } });
+
+  await dropUser(intruder.id);
 } finally {
-  await p.user.delete({ where: { id: user.id } }); // cascades to space, documents, chunks, messages
+  await dropUser(user.id); // the firm cascades to spaces, documents, chunks, messages, billing
   await p.$disconnect();
 }
 

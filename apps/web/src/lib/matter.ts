@@ -16,6 +16,10 @@ export interface Matter {
   court: string | null;
   caseNumber: string | null;
   judge: string | null;
+  /** Restricted matters are seen only by members, the creator (userId) and admins. */
+  restricted: boolean;
+  userId: string | null;
+  members: { user: { id: string; name: string | null; email: string } }[];
 }
 
 export type ClientType = "individual" | "organisation";
@@ -107,6 +111,8 @@ export interface Reminder extends Sourced {
   alertOffsets: number[];
   status: "open" | "done" | "suggested";
   completedAt: string | null;
+  assigneeId: string | null;
+  assignee?: { id: string; name: string | null; email: string } | null;
 }
 
 export interface Task {

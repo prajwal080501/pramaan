@@ -173,9 +173,11 @@ export default function BillingPanel({ spaceId, onOpenSource }: { spaceId: strin
         <button onClick={() => setSheet({ kind: "time" })} className={button("secondary", "sm")}>
           Log Time
         </button>
-        <button onClick={() => setSheet({ kind: "expense" })} className={button("secondary", "sm")}>
-          Add Disbursement
-        </button>
+        {!data.limited && (
+          <button onClick={() => setSheet({ kind: "expense" })} className={button("secondary", "sm")}>
+            Add Disbursement
+          </button>
+        )}
       </div>
 
       {error && <p className="rounded-[10px] bg-sys-red-bg px-3.5 py-2.5 text-[13px] text-sys-red">{error}</p>}
@@ -230,6 +232,8 @@ export default function BillingPanel({ spaceId, onOpenSource }: { spaceId: strin
         </GroupedSection>
       )}
 
+      {!data.limited && (
+        <>
       <GroupedSection
         title="Ready to bill"
         footer={
@@ -305,6 +309,8 @@ export default function BillingPanel({ spaceId, onOpenSource }: { spaceId: strin
           ))
         )}
       </GroupedSection>
+        </>
+      )}
 
       {data.time.length > 0 && (
         <GroupedSection title="Time">

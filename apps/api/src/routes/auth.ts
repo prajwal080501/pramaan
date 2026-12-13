@@ -9,7 +9,8 @@ import {
 } from "../lib/auth.js";
 import { ValidationError, bool, defined, timezone } from "../lib/validate.js";
 import { ALL_DAY_HOUR, syncAlerts, zonedTime } from "../lib/reminders.js";
-import { requireAuth } from "../middleware/requireAuth.js";
+import { requireUser } from "../middleware/requireAuth.js";
+import { createFirmFor, permissions, resolveCtx } from "../lib/access.js";
 
 export const authRouter = Router();
 
@@ -27,8 +28,11 @@ authRouter.post("/signup", async (req, res) => {
   }
 
   const passwordHash = await hashPassword(password);
-  const user = await prisma.user.create({
-    data: { email, passwordHash, name: name || null },
+  // Every new account starts its own firm as its admin; joining another firm is by invitation.
+  const user = await prisma.$transaction(async (tx) => {
+    const u = await tx.user.create({ data: { email, passwordHash, name: name || null } });
+    await createFirmFor(tx, u.id, typeof req.body.firmName === "string" && req.body.firmName.trim() ? req.body.firmName.trim().slice(0, 160) : name || email);
+    return u;
   });
 
   const token = await signToken({ userId: user.id, email: user.email });
@@ -44,7 +48,11 @@ authRouter.post("/login", async (req, res) => {
   }
 
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || !(await verifyPassword(password, user.passwordHash))) {
+  if (user && !user.passwordHash) {
+    res.status(401).json({ error: "This account signs in with Google. Use Continue with Google." });
+    return;
+  }
+  if (!user || !(await verifyPassword(password, user.passwordHash!))) {
     res.status(401).json({ error: "Invalid email or password" });
     return;
   }
@@ -60,20 +68,64 @@ authRouter.post("/logout", (_req, res) => {
   res.json({ success: true });
 });
 
-authRouter.get("/me", requireAuth, async (req, res) => {
+/** The user, the firm they're working in (null if none), their role and permissions, and all their firms. */
+export async function meOut(userId: string, email: string) {
   const user = await prisma.user.findUnique({
-    where: { id: req.session!.userId },
-    select: { id: true, email: true, name: true, timezone: true, emailReminders: true },
+    where: { id: userId },
+    select: {
+      id: true, email: true, name: true, timezone: true, emailReminders: true,
+      memberships: { select: { role: true, firm: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } },
+    },
   });
-  if (!user) {
+  if (!user) return null;
+  const c = await resolveCtx(userId, email);
+  const { memberships, ...rest } = user;
+  const current = memberships.find((m) => m.firm.id === c?.firmId);
+  return {
+    ...rest,
+    firm: current ? current.firm : null,
+    role: c?.role ?? null,
+    permissions: c ? permissions(c.role) : [],
+    firms: memberships.map((m) => ({ ...m.firm, role: m.role })),
+  };
+}
+
+authRouter.get("/me", requireUser, async (req, res) => {
+  const me = await meOut(req.session!.userId, req.session!.email);
+  if (!me) {
     res.status(404).json({ error: "User not found" });
     return;
   }
-  res.json(user);
+  res.json(me);
+});
+
+/** Work in another firm the user belongs to. */
+authRouter.post("/switch-firm", requireUser, async (req, res) => {
+  const firmId = typeof req.body?.firmId === "string" ? req.body.firmId : "";
+  const m = firmId
+    ? await prisma.membership.findUnique({ where: { firmId_userId: { firmId, userId: req.session!.userId } } })
+    : null;
+  if (!m) {
+    res.status(404).json({ error: "Firm not found" });
+    return;
+  }
+  await prisma.user.update({ where: { id: req.session!.userId }, data: { lastFirmId: firmId } });
+  res.json(await meOut(req.session!.userId, req.session!.email));
+});
+
+/** Start a new firm (e.g. after being removed from the only one), as its admin. */
+authRouter.post("/firms", requireUser, async (req, res) => {
+  const name = typeof req.body?.name === "string" ? req.body.name.trim().slice(0, 160) : "";
+  if (!name) {
+    res.status(400).json({ error: "name is required" });
+    return;
+  }
+  await prisma.$transaction((tx) => createFirmFor(tx, req.session!.userId, name));
+  res.status(201).json(await meOut(req.session!.userId, req.session!.email));
 });
 
 /** Reminder settings: time zone (for emails and all-day reminders) and the email switch. */
-authRouter.patch("/me", requireAuth, async (req, res) => {
+authRouter.patch("/me", requireUser, async (req, res) => {
   try {
     const b = req.body ?? {};
     const data = defined({ timezone: timezone(b, "timezone"), emailReminders: bool(b, "emailReminders") });
@@ -88,7 +140,7 @@ authRouter.patch("/me", requireAuth, async (req, res) => {
       // All-day reminders are 09:00 local time: keep them on the same calendar day in the new zone.
       if (data.timezone && data.timezone !== before.timezone) {
         const allDay = await tx.reminder.findMany({
-          where: { allDay: true, status: { in: ["open", "suggested"] }, space: { userId } },
+          where: { allDay: true, status: { in: ["open", "suggested"] }, assigneeId: userId },
           select: { id: true, dueAt: true },
         });
         for (const r of allDay) {
@@ -99,7 +151,7 @@ authRouter.patch("/me", requireAuth, async (req, res) => {
       }
       return updated;
     });
-    res.json(user);
+    res.json({ ...user, ...(await meOut(userId, req.session!.email)) });
   } catch (err) {
     if (err instanceof ValidationError) res.status(400).json({ error: err.message });
     else throw err;

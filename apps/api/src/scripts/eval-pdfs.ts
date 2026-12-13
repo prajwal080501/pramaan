@@ -15,6 +15,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { signToken } from "../lib/auth.js";
+import { createFirmFor } from "../lib/access.js";
 import { hybridSearch, passesConfidenceGate, MIN_SIMILARITY } from "../lib/retrieval.js";
 
 const API = process.env.API_URL ?? "http://localhost:4000";
@@ -49,12 +50,14 @@ const KEEP = !!process.env.KEEP;
 const user = process.env.USER_ID
   ? await p.user.findUniqueOrThrow({ where: { id: process.env.USER_ID } })
   : await p.user.create({ data: { email: `eval-${Date.now()}@test.invalid`, passwordHash: "unused" } });
+const firmId = (await p.membership.findFirst({ where: { userId: user.id } }))?.firmId
+  ?? (await p.$transaction((tx) => createFirmFor(tx, user.id, "eval"))).id;
 const lines: string[] = [];
 const log = (s: string) => { console.log(s); lines.push(s); };
 try {
   const space = process.env.SPACE_ID
     ? await p.space.findUniqueOrThrow({ where: { id: process.env.SPACE_ID } })
-    : await p.space.create({ data: { name: "messy-pdf-eval", userId: user.id } });
+    : await p.space.create({ data: { name: "messy-pdf-eval", userId: user.id, firmId } });
   log(`user ${user.id} space ${space.id}`);
   const cookie = `token=${await signToken({ userId: user.id, email: user.email })}`;
   const api = (route: string, init: RequestInit = {}) =>
@@ -123,6 +126,7 @@ try {
   process.exit(0);
 } finally {
   await p.space.deleteMany({ where: { userId: user.id } });
+  if (!process.env.USER_ID) await p.firm.deleteMany({ where: { id: firmId } });
   await p.user.delete({ where: { id: user.id } });
   await p.$disconnect();
   await writeFile(OUT, lines.join("\n") + "\n");

@@ -106,6 +106,7 @@ export async function runDueAlerts(now = new Date()): Promise<number> {
       const reminders = await tx.reminder.findMany({
         where: { id: { in: due.map((a) => a.reminderId) } },
         include: {
+          assignee: { select: { email: true, timezone: true, emailReminders: true } },
           space: {
             select: {
               id: true,
@@ -121,10 +122,13 @@ export async function runDueAlerts(now = new Date()): Promise<number> {
       let sent = 0;
       for (const alert of due) {
         const r = byId.get(alert.reminderId);
+        const to = r ? recipientOf(r) : null;
         const skip =
           !r || r.status !== "open"
             ? "reminder closed"
-            : !r.space.user.emailReminders
+            : !to
+              ? "no recipient"
+            : !to.emailReminders
               ? "email reminders off"
               : now.getTime() - alert.sendAt.getTime() > STALE_MS
                 ? "stale"
@@ -151,12 +155,21 @@ export async function runDueAlerts(now = new Date()): Promise<number> {
 }
 
 type ReminderWithSpace = Prisma.ReminderGetPayload<{
-  include: { space: { select: { id: true; name: true; matterNumber: true; user: { select: { email: true; timezone: true; emailReminders: true } } } } };
+  include: {
+    assignee: { select: { email: true; timezone: true; emailReminders: true } };
+    space: { select: { id: true; name: true; matterNumber: true; user: { select: { email: true; timezone: true; emailReminders: true } } } };
+  };
 }>;
+
+/** Alerts go to the reminder's assignee, else to whoever created the matter. */
+function recipientOf(r: ReminderWithSpace) {
+  return r.assignee ?? r.space.user;
+}
 
 /** Title, matter and due time only: never document text. */
 function reminderEmail(r: ReminderWithSpace, now: Date) {
-  const tz = r.space.user.timezone;
+  const to = recipientOf(r)!;
+  const tz = to.timezone;
   const when = formatDue(r.dueAt, r.allDay, tz);
   const overdue = r.dueAt < now;
   const matter = r.space.matterNumber ? `${r.space.name} (${r.space.matterNumber})` : r.space.name;
@@ -171,7 +184,7 @@ function reminderEmail(r: ReminderWithSpace, now: Date) {
 <p style="margin:0 0 20px">Due ${escapeHtml(when)}${overdue ? ' <strong style="color:#d70015">(overdue)</strong>' : ""}</p>
 <a href="${escapeHtml(link)}" style="display:inline-block;background:#0071e3;color:#fff;text-decoration:none;padding:9px 18px;border-radius:980px">Open matter</a>
 </div>`;
-  return { to: r.space.user.email, subject, text, html };
+  return { to: to.email, subject, text, html };
 }
 
 let timer: NodeJS.Timeout | null = null;

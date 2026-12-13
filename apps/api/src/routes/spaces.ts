@@ -7,16 +7,17 @@ import { documentsRouter } from "./documents.js";
 import { chatRouter } from "./chat.js";
 import { matterRouter, partiesRouter, remindersRouter, tasksRouter } from "./matter.js";
 import { spaceBillingRouter } from "./spaceBilling.js";
-import { NotFoundError, str } from "../lib/validate.js";
-import { resolveClientId } from "./clients.js";
+import { NotFoundError, ValidationError, bool, str } from "../lib/validate.js";
+import { handle, resolveClientId } from "./clients.js";
+import { can, ctx, requireByMethod, requirePermission, resolveMemberId, spaceVisibleWhere } from "../lib/access.js";
 
 export const spacesRouter = Router();
 spacesRouter.use(requireAuth);
 
-spacesRouter.get("/", async (req, res) => {
+spacesRouter.get("/", requirePermission("matters.view"), async (req, res) => {
   const clientId = typeof req.query.clientId === "string" ? req.query.clientId : undefined;
   const spaces = await prisma.space.findMany({
-    where: { userId: req.session!.userId, ...(clientId ? { clientId } : {}) },
+    where: { AND: [spaceVisibleWhere(ctx(req)), clientId ? { clientId } : {}] },
     orderBy: { createdAt: "desc" },
     include: { _count: { select: { messages: true } }, client: { select: { id: true, name: true, type: true } } },
   });
@@ -62,7 +63,7 @@ spacesRouter.get("/", async (req, res) => {
   );
 });
 
-spacesRouter.post("/", async (req, res) => {
+spacesRouter.post("/", requirePermission("matters"), async (req, res) => {
   const body = req.body ?? {};
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 120) : "";
   if (!name) {
@@ -72,7 +73,7 @@ spacesRouter.post("/", async (req, res) => {
   const matterNumber = typeof body.matterNumber === "string" ? str(body, "matterNumber", { max: 60 }) : null;
   let clientId: string | null;
   try {
-    clientId = (await resolveClientId(req.session!.userId, body.clientId)) ?? null;
+    clientId = (await resolveClientId(ctx(req).firmId, body.clientId)) ?? null;
   } catch (err) {
     if (err instanceof NotFoundError) {
       res.status(404).json({ error: err.message });
@@ -81,18 +82,20 @@ spacesRouter.post("/", async (req, res) => {
     throw err;
   }
   const space = await prisma.space.create({
-    data: { name, matterNumber, clientId, openedAt: new Date(), userId: req.session!.userId },
+    data: { name, matterNumber, clientId, openedAt: new Date(), firmId: ctx(req).firmId, userId: ctx(req).userId },
   });
   res.status(201).json(space);
 });
 
 /**
- * Ownership guard for every /spaces/:id/* route: the space must belong to the
- * logged-in user, otherwise respond 404 (not 403, so we don't leak existence).
+ * Access guard for every /spaces/:id/* route: the matter must be one this user can see (their
+ * firm's, and if Restricted, they are on it, created it, or are an admin). Otherwise 404 (not
+ * 403, so we don't leak existence).
  */
-async function loadOwnedSpace(req: Request, res: Response, next: NextFunction) {
+async function loadSpace(req: Request, res: Response, next: NextFunction) {
   const space = await prisma.space.findFirst({
-    where: { id: req.params.id as string, userId: req.session!.userId },
+    where: { id: req.params.id as string, ...spaceVisibleWhere(ctx(req)) },
+    select: { id: true },
   });
   if (!space) {
     res.status(404).json({ error: "Space not found" });
@@ -101,17 +104,62 @@ async function loadOwnedSpace(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-/** Delete a space: its documents, chunks and chat cascade in the database; its files go from disk. */
-spacesRouter.delete("/:id", loadOwnedSpace, async (req: Request<{ id: string }>, res) => {
+/**
+ * Delete a matter (admins, or the person who created it): its documents, chunks and chat cascade
+ * in the database; its files go from disk.
+ */
+spacesRouter.delete("/:id", loadSpace, async (req: Request<{ id: string }>, res) => {
+  const c = ctx(req);
+  if (!can(c.role, "matters.delete")) {
+    const mine = await prisma.space.findFirst({ where: { id: req.params.id, userId: c.userId }, select: { id: true } });
+    if (!mine || !can(c.role, "matters")) {
+      res.status(403).json({ error: "Only an admin or the person who created this matter can delete it." });
+      return;
+    }
+  }
   await prisma.space.delete({ where: { id: req.params.id } });
   await rm(path.resolve(process.cwd(), "uploads", req.params.id), { recursive: true, force: true });
   res.json({ success: true });
 });
 
-spacesRouter.use("/:id/documents", loadOwnedSpace, documentsRouter);
-spacesRouter.use("/:id/chat", loadOwnedSpace, chatRouter);
-spacesRouter.use("/:id/matter", loadOwnedSpace, matterRouter);
-spacesRouter.use("/:id/billing", loadOwnedSpace, spaceBillingRouter);
-spacesRouter.use("/:id/parties", loadOwnedSpace, partiesRouter);
-spacesRouter.use("/:id/reminders", loadOwnedSpace, remindersRouter);
-spacesRouter.use("/:id/tasks", loadOwnedSpace, tasksRouter);
+/**
+ * Who can see the matter: everyone at the firm, or (restricted) only the chosen members, the
+ * creator and admins. Only admins and the creator can change it.
+ */
+spacesRouter.put(
+  "/:id/access",
+  loadSpace,
+  handle<{ id: string }>(async (req, res) => {
+    const c = ctx(req);
+    const space = await prisma.space.findUniqueOrThrow({ where: { id: req.params.id }, select: { userId: true } });
+    if (c.role !== "admin" && space.userId !== c.userId) {
+      res.status(403).json({ error: "Only an admin or the person who created this matter can change who sees it." });
+      return;
+    }
+    const b = req.body ?? {};
+    const restricted = bool(b, "restricted");
+    if (restricted === undefined) throw new ValidationError("restricted is required");
+    const raw = b.memberIds ?? [];
+    if (!Array.isArray(raw) || raw.length > 200) throw new ValidationError("memberIds must be a list");
+    const ids: string[] = [];
+    for (const r of raw) ids.push((await resolveMemberId(c.firmId, r))!);
+    await prisma.$transaction([
+      prisma.space.update({ where: { id: req.params.id }, data: { restricted } }),
+      prisma.spaceMember.deleteMany({ where: { spaceId: req.params.id } }),
+      prisma.spaceMember.createMany({ data: [...new Set(ids)].map((userId) => ({ spaceId: req.params.id, userId })) }),
+    ]);
+    const out = await prisma.space.findUniqueOrThrow({
+      where: { id: req.params.id },
+      select: { restricted: true, userId: true, members: { select: { user: { select: { id: true, name: true, email: true } } } } },
+    });
+    res.json(out);
+  })
+);
+
+spacesRouter.use("/:id/documents", loadSpace, requirePermission("documents"), documentsRouter);
+spacesRouter.use("/:id/chat", loadSpace, requirePermission("chat"), chatRouter);
+spacesRouter.use("/:id/matter", loadSpace, requireByMethod("matters.view", "matters"), matterRouter);
+spacesRouter.use("/:id/billing", loadSpace, spaceBillingRouter);
+spacesRouter.use("/:id/parties", loadSpace, requireByMethod("matters.view", "matters"), partiesRouter);
+spacesRouter.use("/:id/reminders", loadSpace, requireByMethod("matters.view", "matters"), remindersRouter);
+spacesRouter.use("/:id/tasks", loadSpace, requireByMethod("matters.view", "matters"), tasksRouter);

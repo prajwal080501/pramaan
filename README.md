@@ -27,7 +27,7 @@ npm run dev     # API on :4000, web on :3000
 Checks:
 
 ```bash
-npm run check:e2e -w apps/api   # 73 checks against the running API: versions, deletion, access, uploads, matters, billing
+npm run check:e2e -w apps/api   # 82 checks against the running API: versions, deletion, access, uploads, matters, billing
 npm run eval:pdfs -w apps/api -- <pdf folder> <report.md>   # accuracy on real PDFs (see "Testing")
 ```
 
@@ -81,6 +81,13 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 - Suggested parties and dates come from the per-document summary call, so they add no extra LLM call. `npm run summarize -w apps/api -- --extract` adds them for documents uploaded before this feature, at one call per document.
 - Deleting a document deletes its open suggestions and clears the quote and source link on anything the user confirmed.
 
+**Firms and teams** (`src/lib/access.ts`, `src/routes/team.ts`, Settings → Team):
+- Matters, clients and billing belong to a firm. Every signup starts a firm with its creator as admin; others join by an emailed invitation (single use, 7 days; the admin can also copy the link to share it another way).
+- Roles: **Admin** (everything, including the team and billing settings), **Lawyer** (matters, documents, chat, billing), **Staff** (matters, documents, reminders and their own time; no fees or invoices), **Accounts** (billing and clients; matter details but no documents or chat).
+- A matter is visible to the whole firm unless it is **Restricted**: then only the people chosen, its creator and admins see it. Everyone else gets 404, in every list too.
+- Each person has their own chat thread in a matter. Reminders have an assignee, and alerts go to them.
+- The role is read from the database on every request, so removing someone locks them out at once; their work stays with the firm.
+
 **Clients** (`src/routes/clients.ts`, web `/clients`):
 - A `Client` belongs to one user: an individual or an organisation, with contact person, email, phone, address, PAN/GSTIN and notes. A matter links to one client through `Space.clientId`. Deleting a client unlinks its matters (`ON DELETE SET NULL`); it never deletes them.
 - `GET /api/clients?q=&cursor=` searches name, contact person, email and phone, A–Z, paged by cursor. `GET /api/clients/:id` returns the profile with its matters and their open reminders.
@@ -114,7 +121,7 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 
 ## Testing
 
-- `npm run check:e2e -w apps/api` uses a throwaway user against the running API. Its 73 checks cover:
+- `npm run check:e2e -w apps/api` uses a throwaway user against the running API. Its 82 checks cover:
   - answers never come from a version that is processing or replaced, and out-of-order finishes are handled;
   - identical re-uploads are skipped and history is ordered;
   - deletion removes all versions and redacts exactly the right answers, with no stored message still containing the deleted figures;
@@ -124,6 +131,7 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
   - split tables keep their caption;
   - matter details, parties, reminder alerts (sent once, removed on complete), tasks and suggestions;
   - clients: create, search and update; another user's client is 404 and can't be attached to their matter; deleting a client keeps its matters;
+  - teams: an invited lawyer sees the firm's matters and clients; invitations work once, expire and can be withdrawn; staff and accounts get 403 where their role ends; restricted matters are 404 to people not on them; removing a member locks them out and reassigns their reminders; the last admin can't step down;
   - billing: amount in words and every GST case; fee and receipt extraction; nothing billed twice; issued invoices locked; 5 concurrent issues getting consecutive numbers and a separate counter per financial year; partial payments and retainers; aging; follow-ups never sent without approval; the PDF; another user getting 404 on every billing route; the Razorpay webhook rejecting a bad signature and ignoring a replay.
 - `npm run eval:pdfs -w apps/api` uploads real PDFs and asks questions with known answers plus off-topic ones. It logs the gate scores for each question. Results on three deliberately messy public PDFs:
 

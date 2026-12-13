@@ -66,8 +66,11 @@ ${pay.filter((p) => !p.startsWith("Pay online")).map((p) => `<p style="white-spa
   return { to, subject, text, html, replyTo };
 }
 
-async function context(userId: string, inv: Invoice) {
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, timezone: true } });
+/** Who is sending: their firm, and their email (the client's replies go to them). */
+export type Sender = { firmId: string; userId: string };
+
+async function context(by: Sender, inv: Invoice) {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: by.userId }, select: { email: true, timezone: true } });
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: user.timezone }).format(new Date());
   return { replyTo: user.email, today, snap: inv.snapshot as unknown as Snapshot };
 }
@@ -78,13 +81,13 @@ async function withPdf(inv: Invoice & { lines: InvoiceLine[] }, email: Omit<Emai
 }
 
 /** Email the invoice to the client. dryRun returns the email without sending. */
-export async function sendInvoice(userId: string, id: string, dryRun: boolean) {
-  const inv = await prisma.invoice.findFirst({ where: { id, userId }, include: { lines: true } });
+export async function sendInvoice(by: Sender, id: string, dryRun: boolean) {
+  const inv = await prisma.invoice.findFirst({ where: { id, firmId: by.firmId }, include: { lines: true } });
   if (!inv) throw new NotFoundError("Invoice not found");
   if (!(OPEN_STATUSES as readonly string[]).includes(inv.status) && inv.status !== "paid") {
     throw new ConflictError("Issue the invoice before sending it.");
   }
-  const { replyTo, today, snap } = await context(userId, inv);
+  const { replyTo, today, snap } = await context(by, inv);
   const email = invoiceEmail(inv, snap, "invoice", replyTo, today);
   if (dryRun) return { email, sent: false };
   await sendEmail(await withPdf(inv, email, snap));
@@ -93,19 +96,19 @@ export async function sendInvoice(userId: string, id: string, dryRun: boolean) {
 }
 
 /** Send (or preview) a follow-up that is ready. Marks it sent in the same transaction as a lock. */
-export async function sendFollowUp(userId: string, followUpId: string, dryRun: boolean) {
-  const fu = await prisma.invoiceFollowUp.findFirst({ where: { id: followUpId, invoice: { userId } } });
+export async function sendFollowUp(by: Sender, followUpId: string, dryRun: boolean) {
+  const fu = await prisma.invoiceFollowUp.findFirst({ where: { id: followUpId, invoice: { firmId: by.firmId } } });
   if (!fu) throw new NotFoundError("Follow-up not found");
   if (fu.status !== "ready" && fu.status !== "pending") throw new ConflictError("This follow-up was already handled.");
   const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: fu.invoiceId }, include: { lines: true } });
   if (!(OPEN_STATUSES as readonly string[]).includes(inv.status)) throw new ConflictError("This invoice is no longer unpaid.");
-  const { replyTo, today, snap } = await context(userId, inv);
+  const { replyTo, today, snap } = await context(by, inv);
   const email = invoiceEmail(inv, snap, "reminder", replyTo, today);
   if (dryRun) return { email, sent: false };
 
   // Claim it first so a double click can't send twice.
   const claimed = await prisma.$transaction(async (tx) => {
-    await lockInvoice(tx, userId, inv.id);
+    await lockInvoice(tx, by.firmId, inv.id);
     const r = await tx.invoiceFollowUp.updateMany({
       where: { id: followUpId, status: { in: ["ready", "pending"] } },
       data: { status: "sent", sentAt: new Date() },
@@ -122,9 +125,9 @@ export async function sendFollowUp(userId: string, followUpId: string, dryRun: b
   return { email, sent: true };
 }
 
-export async function skipFollowUp(userId: string, followUpId: string) {
+export async function skipFollowUp(firmId: string, followUpId: string) {
   const r = await prisma.invoiceFollowUp.updateMany({
-    where: { id: followUpId, invoice: { userId }, status: { in: ["ready", "pending"] } },
+    where: { id: followUpId, invoice: { firmId }, status: { in: ["ready", "pending"] } },
     data: { status: "skipped" },
   });
   if (!r.count) throw new NotFoundError("Follow-up not found");

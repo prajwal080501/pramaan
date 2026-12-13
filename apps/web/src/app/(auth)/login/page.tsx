@@ -4,6 +4,13 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { button, inputClass, Spinner } from "@/components/ui";
+import { GoogleButton } from "@/components/GoogleButton";
+
+/** Where to go after signing in: a same-site path from ?next=, else the dashboard. */
+function nextPath() {
+  const next = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("next");
+  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -30,7 +37,7 @@ export default function LoginPage() {
         return;
       }
 
-      router.push("/dashboard");
+      router.push(nextPath());
     } catch {
       setError("Something went wrong");
     } finally {
@@ -42,6 +49,10 @@ export default function LoginPage() {
     <div className="rounded-[18px] bg-white p-7 shadow-[0_0_0_0.5px_rgb(0_0_0/0.06),0_8px_30px_rgb(0_0_0/0.06)] sm:p-8">
       <h1 className="mb-1 text-center text-[28px] font-bold tracking-tight text-label">Welcome back</h1>
       <p className="mb-7 text-center text-[15px] text-label-2">Sign in to your account</p>
+
+      <div className="mb-5">
+        <GoogleButton />
+      </div>
 
       {error && (
         <div className="mb-4 animate-slide-up rounded-[10px] bg-sys-red-bg px-3.5 py-2.5 text-[13px] text-sys-red" role="alert">{error}</div>

@@ -75,7 +75,7 @@ async function annotateCitations(spaceId: string, citationLists: StoredCitation[
 // GET /chat — message history; each citation says whether its source is still the version in use
 chatRouter.get("/", async (req: Request<{ id: string }>, res) => {
   const messages = await prisma.chatMessage.findMany({
-    where: { spaceId: req.params.id },
+    where: { spaceId: req.params.id, userId: req.ctx!.userId },
     orderBy: { createdAt: "asc" },
     select: { id: true, role: true, content: true, citations: true, createdAt: true },
   });
@@ -98,6 +98,8 @@ chatRouter.get("/", async (req: Request<{ id: string }>, res) => {
 // POST /chat — retrieval without LLM calls, then one streamed LLM answer
 chatRouter.post("/", async (req: Request<{ id: string }>, res) => {
   const spaceId = req.params.id;
+  // Each person has their own thread in a matter.
+  const userId = req.ctx!.userId;
   const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
   if (!message) {
     res.status(400).json({ error: "Message is required" });
@@ -105,7 +107,7 @@ chatRouter.post("/", async (req: Request<{ id: string }>, res) => {
   }
 
   // Save user message
-  await prisma.chatMessage.create({ data: { role: "user", content: message, spaceId } });
+  await prisma.chatMessage.create({ data: { role: "user", content: message, spaceId, userId } });
 
   // Set up SSE
   res.writeHead(200, {
@@ -123,7 +125,7 @@ chatRouter.post("/", async (req: Request<{ id: string }>, res) => {
     // Latest 20 messages, oldest first (the last one is the message just saved).
     const history = (
       await prisma.chatMessage.findMany({
-        where: { spaceId },
+        where: { spaceId, userId },
         orderBy: { createdAt: "desc" },
         take: 20,
         select: { role: true, content: true },
@@ -138,7 +140,7 @@ chatRouter.post("/", async (req: Request<{ id: string }>, res) => {
       const noDocsMsg = "No documents have been uploaded and processed yet. Please upload a document first.";
       sendEvent("token", { text: noDocsMsg });
       const saved = await prisma.chatMessage.create({
-        data: { role: "assistant", content: noDocsMsg, spaceId },
+        data: { role: "assistant", content: noDocsMsg, spaceId, userId },
       });
       sendEvent("done", { id: saved.id, citations: [] });
       res.end();
@@ -154,7 +156,7 @@ chatRouter.post("/", async (req: Request<{ id: string }>, res) => {
         "I couldn't find this in your documents. Try rephrasing, or check that the right document is uploaded.";
       sendEvent("token", { text: notFoundMsg });
       const saved = await prisma.chatMessage.create({
-        data: { role: "assistant", content: notFoundMsg, spaceId },
+        data: { role: "assistant", content: notFoundMsg, spaceId, userId },
       });
       sendEvent("done", { id: saved.id, citations: [] });
       res.end();
@@ -219,6 +221,7 @@ chatRouter.post("/", async (req: Request<{ id: string }>, res) => {
         citations: JSON.stringify(citations),
         sourceDocumentIds: [...new Set(sources.map((s) => s.documentId))],
         spaceId,
+        userId,
       },
     });
 

@@ -46,7 +46,7 @@ export async function storeSuggestions(
     where: { id: documentId },
     select: { spaceId: true, space: { select: { user: { select: { timezone: true } } } } },
   });
-  const tz = doc.space.user.timezone;
+  const tz = doc.space.user?.timezone ?? "Asia/Kolkata";
   const pages = chunks.map((c) => ({ page: c.pageNumber, text: normalize(`${c.heading ?? ""} ${c.content}`) }));
 
   // Existing rows in any status (dismissed included) so nothing is offered twice.

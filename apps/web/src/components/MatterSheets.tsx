@@ -1,5 +1,9 @@
 "use client";
 
+import { useMembers } from "./useMembers";
+import { useMe } from "./MeProvider";
+import { personName } from "@/lib/team";
+
 import { useState, type ReactNode } from "react";
 import {
   Checkbox,
@@ -197,6 +201,10 @@ export function ReminderSheet({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const confirm = useConfirm();
+  const members = useMembers();
+  const { me } = useMe();
+  // Empty means "me" (the API assigns a new reminder to whoever adds it).
+  const [assigneeId, setAssigneeId] = useState(reminder?.assigneeId ?? "");
 
   const toggleAlert = (m: number) => setAlerts((a) => (a.includes(m) ? a.filter((x) => x !== m) : [...a, m]));
 
@@ -215,6 +223,7 @@ export function ReminderSheet({
       notes,
       alertOffsets: alerts,
       allDay,
+      ...(assigneeId ? { assigneeId } : {}),
       ...(allDay ? { date: day } : { dueAt: due!.toISOString() }),
     };
     try {
@@ -280,6 +289,17 @@ export function ReminderSheet({
             {!allDay && (
               <FormRow label="Time" htmlFor="r-time">
                 <input id="r-time" type="time" required value={time} onChange={(e) => setTime(e.target.value)} className={rowInputClass} />
+              </FormRow>
+            )}
+            {members.length > 1 && (
+              <FormRow label="Assigned to" htmlFor="r-assignee">
+                <select id="r-assignee" value={assigneeId || me?.id || ""} onChange={(e) => setAssigneeId(e.target.value)} className={selectClass}>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.you ? `${personName(m)} (me)` : personName(m)}
+                    </option>
+                  ))}
+                </select>
               </FormRow>
             )}
           </GroupedSection>

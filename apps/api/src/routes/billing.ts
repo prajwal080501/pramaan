@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { Invoice, InvoiceLine } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/requireAuth.js";
+import { ctx, requirePermission, spaceVisibleWhere, todayIn } from "../lib/access.js";
 import { idempotent } from "../middleware/idempotency.js";
 import { ValidationError, NotFoundError, bool, date, defined, oneOf, str } from "../lib/validate.js";
 import { rupees } from "../lib/billing/money.js";
@@ -18,16 +19,17 @@ import { createPaymentLink, razorpayConfigured } from "../lib/billing/razorpay.j
 import { handle, resolveClientId } from "./clients.js";
 
 /**
- * Billing for the signed-in user: firm profile, invoices, payments, follow-ups and the
- * receivables summary. Every query is scoped by userId; another user's ids are 404.
+ * Billing for the user's firm: profile, invoices, payments, follow-ups and the receivables
+ * summary. Every query is scoped by firmId; another firm's ids are 404. Needs the "billing"
+ * permission (admin, lawyer, accounts); billing settings are admin only.
  * Money in requests is rupees; in responses it is paise (BigInt → number, see src/index.ts).
  */
 
 export const billingRouter = Router();
-billingRouter.use(requireAuth);
+billingRouter.use(requireAuth, requirePermission("billing"));
 
 const PAGE = 50;
-const uid = (req: { session?: { userId: string } }) => req.session!.userId;
+const fid = (req: Parameters<typeof ctx>[0]) => ctx(req).firmId;
 
 /* ---------- Profile ---------- */
 
@@ -39,19 +41,20 @@ function profileOut(p: Awaited<ReturnType<typeof getProfile>>) {
     razorpayConfigured: razorpayConfigured(p),
     razorpayKeySecretSet: !!razorpayKeySecretEnc,
     razorpayWebhookSecretSet: !!razorpayWebhookSecretEnc,
-    webhookUrl: `${base}/api/webhooks/razorpay/${p.userId}`,
+    webhookUrl: `${base}/api/webhooks/razorpay/${p.firmId}`,
   };
 }
 
 billingRouter.get(
   "/profile",
   handle(async (req, res) => {
-    res.json(profileOut(await getProfile(uid(req))));
+    res.json(profileOut(await getProfile(fid(req))));
   })
 );
 
 billingRouter.put(
   "/profile",
+  requirePermission("billing.settings"),
   handle(async (req, res) => {
     const b = req.body ?? {};
     const upper = (k: string) => (typeof b[k] === "string" ? b[k].trim().toUpperCase() : b[k]);
@@ -100,8 +103,8 @@ billingRouter.put(
       razorpayKeySecretEnc: secret("razorpayKeySecret"),
       razorpayWebhookSecretEnc: secret("razorpayWebhookSecret"),
     });
-    const userId = uid(req);
-    const saved = await prisma.billingProfile.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+    const firmId = fid(req);
+    const saved = await prisma.billingProfile.upsert({ where: { firmId }, create: { firmId, ...data }, update: data });
     res.json(profileOut(saved));
   })
 );
@@ -111,7 +114,8 @@ billingRouter.put(
 billingRouter.get(
   "/summary",
   handle(async (req, res) => {
-    res.json(await receivablesSummary(uid(req)));
+    const c = ctx(req);
+    res.json(await receivablesSummary(c.firmId, c.timeZone, spaceVisibleWhere(c)));
   })
 );
 
@@ -129,22 +133,18 @@ function invoiceOut(inv: Out, today: string) {
   };
 }
 
-async function todayFor(userId: string) {
-  const u = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { timezone: true } });
-  return new Intl.DateTimeFormat("en-CA", { timeZone: u.timezone }).format(new Date());
-}
 
 const STATUS_FILTERS = ["draft", "unpaid", "overdue", "paid", "void", "all"] as const;
 
 billingRouter.get(
   "/invoices",
   handle(async (req, res) => {
-    const userId = uid(req);
+    const c = ctx(req);
     const q = req.query as Record<string, string | undefined>;
     const filter = oneOf(q, "status", STATUS_FILTERS) ?? "all";
-    const today = await todayFor(userId);
+    const today = todayIn(c.timeZone);
     const where = {
-      userId,
+      firmId: c.firmId,
       ...(q.clientId ? { clientId: q.clientId } : {}),
       ...(q.spaceId ? { spaceId: q.spaceId } : {}),
       ...(filter === "draft" ? { status: "draft" } : {}),
@@ -174,10 +174,13 @@ billingRouter.post(
   "/invoices",
   idempotent,
   handle(async (req, res) => {
-    const userId = uid(req);
+    const c = ctx(req);
     const b = req.body ?? {};
     const spaceId = str(b, "spaceId", { max: 40 }) ?? null;
-    const clientId = (await resolveClientId(userId, b.clientId)) ?? null;
+    if (spaceId && !(await prisma.space.findFirst({ where: { id: spaceId, ...spaceVisibleWhere(c) }, select: { id: true } }))) {
+      throw new NotFoundError("Space not found");
+    }
+    const clientId = (await resolveClientId(c.firmId, b.clientId)) ?? null;
     let sources: "all" | { type: SourceType; id: string }[] = [];
     if (b.sources === "all") sources = "all";
     else if (Array.isArray(b.sources)) {
@@ -188,14 +191,14 @@ billingRouter.post(
       }));
     }
     if (!spaceId && sources !== "all" && sources.length) throw new ValidationError("Billing work needs a spaceId");
-    const inv = await createDraft(userId, { spaceId, clientId, sources: spaceId ? sources : [] });
-    res.status(201).json(await loadOut(userId, inv.id));
+    const inv = await createDraft(c.firmId, c.timeZone, { spaceId, clientId, sources: spaceId ? sources : [] });
+    res.status(201).json(await loadOut(c, inv.id));
   })
 );
 
-async function loadOut(userId: string, id: string) {
+async function loadOut(c: { firmId: string; timeZone: string }, id: string) {
   const inv = await prisma.invoice.findFirst({
-    where: { id, userId },
+    where: { id, firmId: c.firmId },
     include: {
       lines: true,
       client: { select: { id: true, name: true, type: true, email: true } },
@@ -205,8 +208,9 @@ async function loadOut(userId: string, id: string) {
     },
   });
   if (!inv) throw new NotFoundError("Invoice not found");
-  const [profile, today] = await Promise.all([getProfile(userId), todayFor(userId)]);
-  const retainer = inv.clientId ? await retainerBalance(prisma, userId, inv.clientId) : 0n;
+  const profile = await getProfile(c.firmId);
+  const today = todayIn(c.timeZone);
+  const retainer = inv.clientId ? await retainerBalance(prisma, c.firmId, inv.clientId) : 0n;
   return {
     ...invoiceOut(inv, today),
     snapshot: await snapshotFor(inv),
@@ -218,7 +222,7 @@ async function loadOut(userId: string, id: string) {
 billingRouter.get(
   "/invoices/:id",
   handle<{ id: string }>(async (req, res) => {
-    res.json(await loadOut(uid(req), req.params.id));
+    res.json(await loadOut(ctx(req), req.params.id));
   })
 );
 
@@ -241,12 +245,12 @@ function parseLines(raw: unknown): LineInput[] {
 billingRouter.patch(
   "/invoices/:id",
   handle<{ id: string }>(async (req, res) => {
-    const userId = uid(req);
+    const c = ctx(req);
     const b = req.body ?? {};
     const pos = str(b, "placeOfSupply", { max: 2 });
     if (pos && !GST_STATES[pos]) throw new ValidationError("Unknown state code");
-    await updateDraft(userId, req.params.id, defined({
-      clientId: await resolveClientId(userId, b.clientId),
+    await updateDraft(c.firmId, req.params.id, defined({
+      clientId: await resolveClientId(c.firmId, b.clientId),
       issueDate: date(b, "issueDate"),
       dueDate: date(b, "dueDate"),
       taxMode: oneOf(b, "taxMode", TAX_MODES),
@@ -254,14 +258,14 @@ billingRouter.patch(
       notes: str(b, "notes", { max: 2000 }),
       lines: b.lines === undefined ? undefined : parseLines(b.lines),
     }));
-    res.json(await loadOut(userId, req.params.id));
+    res.json(await loadOut(c, req.params.id));
   })
 );
 
 billingRouter.delete(
   "/invoices/:id",
   handle<{ id: string }>(async (req, res) => {
-    await deleteDraft(uid(req), req.params.id);
+    await deleteDraft(fid(req), req.params.id);
     res.json({ success: true });
   })
 );
@@ -270,23 +274,24 @@ billingRouter.post(
   "/invoices/:id/issue",
   idempotent,
   handle<{ id: string }>(async (req, res) => {
-    await issueInvoice(uid(req), req.params.id);
-    res.json(await loadOut(uid(req), req.params.id));
+    const c = ctx(req);
+    await issueInvoice(c.firmId, c.timeZone, req.params.id);
+    res.json(await loadOut(c, req.params.id));
   })
 );
 
 billingRouter.post(
   "/invoices/:id/void",
   handle<{ id: string }>(async (req, res) => {
-    await voidInvoice(uid(req), req.params.id, str(req.body ?? {}, "reason", { max: 300 }) ?? null);
-    res.json(await loadOut(uid(req), req.params.id));
+    await voidInvoice(fid(req), req.params.id, str(req.body ?? {}, "reason", { max: 300 }) ?? null);
+    res.json(await loadOut(ctx(req), req.params.id));
   })
 );
 
 billingRouter.get(
   "/invoices/:id/pdf",
   handle<{ id: string }>(async (req, res) => {
-    const inv = await prisma.invoice.findFirst({ where: { id: req.params.id, userId: uid(req) }, include: { lines: true } });
+    const inv = await prisma.invoice.findFirst({ where: { id: req.params.id, firmId: fid(req) }, include: { lines: true } });
     if (!inv) throw new NotFoundError("Invoice not found");
     const pdf = await renderInvoicePdf(inv, await snapshotFor(inv), inv.razorpayLinkUrl);
     const name = inv.number ? `Invoice ${inv.number.replace(/\//g, "-")}.pdf` : "Draft invoice.pdf";
@@ -299,7 +304,7 @@ billingRouter.get(
 billingRouter.post(
   "/invoices/:id/send",
   handle<{ id: string }>(async (req, res) => {
-    const r = await sendInvoice(uid(req), req.params.id, req.query.dryRun === "1");
+    const r = await sendInvoice(ctx(req), req.params.id, req.query.dryRun === "1");
     res.json(r);
   })
 );
@@ -307,13 +312,13 @@ billingRouter.post(
 billingRouter.post(
   "/invoices/:id/payment-link",
   handle<{ id: string }>(async (req, res) => {
-    const userId = uid(req);
-    const inv = await prisma.invoice.findFirst({ where: { id: req.params.id, userId } });
+    const c = ctx(req);
+    const inv = await prisma.invoice.findFirst({ where: { id: req.params.id, firmId: c.firmId } });
     if (!inv) throw new NotFoundError("Invoice not found");
     if (!(OPEN_STATUSES as readonly string[]).includes(inv.status)) throw new ValidationError("Issue the invoice first.");
-    const link = await createPaymentLink(await getProfile(userId), inv, await snapshotFor(inv));
+    const link = await createPaymentLink(await getProfile(c.firmId), inv, await snapshotFor(inv));
     await prisma.invoice.update({ where: { id: inv.id }, data: { razorpayLinkId: link.id, razorpayLinkUrl: link.url } });
-    res.json(await loadOut(userId, inv.id));
+    res.json(await loadOut(c, inv.id));
   })
 );
 
@@ -321,8 +326,8 @@ billingRouter.post(
   "/invoices/:id/apply-retainer",
   handle<{ id: string }>(async (req, res) => {
     const max = rupees(req.body ?? {}, "amount") ?? undefined;
-    await applyRetainer(uid(req), req.params.id, max);
-    res.json(await loadOut(uid(req), req.params.id));
+    await applyRetainer(fid(req), req.params.id, max);
+    res.json(await loadOut(ctx(req), req.params.id));
   })
 );
 
@@ -335,7 +340,7 @@ billingRouter.get(
   handle(async (req, res) => {
     const q = req.query as Record<string, string | undefined>;
     const rows = await prisma.payment.findMany({
-      where: { userId: uid(req), ...(q.clientId ? { clientId: q.clientId } : {}) },
+      where: { firmId: fid(req), ...(q.clientId ? { clientId: q.clientId } : {}) },
       orderBy: [{ date: "desc" }, { id: "desc" }],
       take: PAGE + 1,
       ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
@@ -353,10 +358,10 @@ billingRouter.post(
   "/payments",
   idempotent,
   handle(async (req, res) => {
-    const userId = uid(req);
+    const firmId = fid(req);
     const b = req.body ?? {};
-    const result = await recordPayment(userId, {
-      clientId: (await resolveClientId(userId, b.clientId)) ?? null,
+    const result = await recordPayment(firmId, {
+      clientId: (await resolveClientId(firmId, b.clientId)) ?? null,
       invoiceId: str(b, "invoiceId", { max: 40 }) ?? null,
       amount: rupees(b, "amount", { required: true })!,
       date: date(b, "date", true)!,
@@ -370,7 +375,7 @@ billingRouter.post(
 billingRouter.delete(
   "/payments/:id",
   handle<{ id: string }>(async (req, res) => {
-    await deletePayment(uid(req), req.params.id);
+    await deletePayment(fid(req), req.params.id);
     res.json({ success: true });
   })
 );
@@ -380,14 +385,15 @@ billingRouter.delete(
 billingRouter.get(
   "/clients/:id",
   handle<{ id: string }>(async (req, res) => {
-    const userId = uid(req);
-    const clientId = await resolveClientId(userId, req.params.id);
-    const today = await todayFor(userId);
+    const c = ctx(req);
+    const firmId = c.firmId;
+    const clientId = await resolveClientId(firmId, req.params.id);
+    const today = todayIn(c.timeZone);
     const [open, retainer, habits, invoices] = await Promise.all([
-      prisma.invoice.findMany({ where: { userId, clientId: clientId!, status: { in: [...OPEN_STATUSES] } }, select: { total: true, amountPaid: true, dueDate: true } }),
-      retainerBalance(prisma, userId, clientId!),
-      daysToPayByClient(userId, [clientId!]),
-      prisma.invoice.findMany({ where: { userId, clientId: clientId! }, orderBy: { createdAt: "desc" }, take: 20 }),
+      prisma.invoice.findMany({ where: { firmId, clientId: clientId!, status: { in: [...OPEN_STATUSES] } }, select: { total: true, amountPaid: true, dueDate: true } }),
+      retainerBalance(prisma, firmId, clientId!),
+      daysToPayByClient(firmId, [clientId!]),
+      prisma.invoice.findMany({ where: { firmId, clientId: clientId! }, orderBy: { createdAt: "desc" }, take: 20 }),
     ]);
     const outstanding = open.reduce((s, i) => s + i.total - i.amountPaid, 0n);
     const overdue = open.filter((i) => i.dueDate && ymdOf(i.dueDate) < today).reduce((s, i) => s + i.total - i.amountPaid, 0n);
@@ -406,14 +412,14 @@ billingRouter.get(
 billingRouter.post(
   "/follow-ups/:id/send",
   handle<{ id: string }>(async (req, res) => {
-    res.json(await sendFollowUp(uid(req), req.params.id, req.query.dryRun === "1"));
+    res.json(await sendFollowUp(ctx(req), req.params.id, req.query.dryRun === "1"));
   })
 );
 
 billingRouter.post(
   "/follow-ups/:id/skip",
   handle<{ id: string }>(async (req, res) => {
-    await skipFollowUp(uid(req), req.params.id);
+    await skipFollowUp(fid(req), req.params.id);
     res.json({ success: true });
   })
 );

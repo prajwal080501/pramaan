@@ -4,10 +4,12 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { button, inputClass, Spinner } from "@/components/ui";
+import { GoogleButton } from "@/components/GoogleButton";
 
 export default function SignupPage() {
   const router = useRouter();
   const [name, setName] = useState("");
+  const [firmName, setFirmName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -34,7 +36,7 @@ export default function SignupPage() {
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, name }),
+        body: JSON.stringify({ email, password, name, firmName }),
       });
 
       if (!res.ok) {
@@ -56,6 +58,10 @@ export default function SignupPage() {
       <h1 className="mb-1 text-center text-[28px] font-bold tracking-tight text-label">Create an account</h1>
       <p className="mb-7 text-center text-[15px] text-label-2">Get started with Verbatix</p>
 
+      <div className="mb-5">
+        <GoogleButton />
+      </div>
+
       {error && (
         <div className="mb-4 animate-slide-up rounded-[10px] bg-sys-red-bg px-3.5 py-2.5 text-[13px] text-sys-red" role="alert">{error}</div>
       )}
@@ -73,6 +79,21 @@ export default function SignupPage() {
             className={inputClass}
             placeholder="Your name"
             autoComplete="name"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="firmName" className="mb-1.5 block px-1 text-[13px] font-medium text-label-2">
+            Firm or chambers
+          </label>
+          <input
+            id="firmName"
+            type="text"
+            value={firmName}
+            onChange={(e) => setFirmName(e.target.value)}
+            className={inputClass}
+            placeholder="Sharma & Associates (optional)"
+            autoComplete="organization"
           />
         </div>
 

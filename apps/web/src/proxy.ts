@@ -3,7 +3,7 @@ import { jwtVerify } from "jose";
 
 const SECRET = new TextEncoder().encode(process.env.JWT_SECRET ?? "");
 
-const PUBLIC_PATHS = ["/login", "/signup"];
+const PUBLIC_PATHS = ["/login", "/signup", "/invite"];
 
 // Page-level auth redirect only. /api/* is excluded in the matcher: it is
 // forwarded to Express, which enforces auth itself (and this way large PDF

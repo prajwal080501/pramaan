@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { ConfirmProvider, Icons, button } from "@/components/ui";
 import { RemindersBell, SettingsSheet, type Me } from "@/components/Toolbar";
 import { NewMenu, QuickCreateProvider, SectionSwitcher } from "@/components/QuickCreate";
+import { MeProvider } from "@/components/MeProvider";
+import { NoFirm } from "@/components/NoFirm";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -26,6 +28,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const display = user?.name || user?.email || "";
 
   return (
+    <MeProvider me={user} setMe={setUser}>
     <ConfirmProvider>
       <QuickCreateProvider>
         <div className="min-h-screen bg-canvas">
@@ -38,11 +41,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   </span>
                   <span className="hidden sm:inline">Verbatix</span>
                 </Link>
-                {user && <SectionSwitcher />}
+                {user?.firm && <SectionSwitcher />}
               </div>
               <div className="flex items-center gap-1">
-                {user && <NewMenu />}
-                {user && <RemindersBell />}
+                {user?.firm && <NewMenu />}
+                {user?.firm && <RemindersBell />}
                 {user && (
                   <button
                     onClick={() => setShowSettings(true)}
@@ -52,7 +55,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                     <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-[#a1a1a6] to-[#86868b] text-[13px] font-semibold text-white">
                       {display.charAt(0).toUpperCase()}
                     </span>
-                    <span className="hidden text-[13px] text-label-2 sm:inline">{display}</span>
+                    <span className="hidden flex-col items-start leading-tight sm:flex">
+                      <span className="text-[13px] text-label-2">{display}</span>
+                      {user.firm && <span className="max-w-[12rem] truncate text-[11px] text-label-3">{user.firm.name}</span>}
+                    </span>
                   </button>
                 )}
                 <button onClick={handleLogout} className={button("ghost", "sm")} title="Log out">
@@ -62,7 +68,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               </div>
             </div>
           </nav>
-          <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">{children}</main>
+          <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">
+            {user && !user.firm ? <NoFirm onCreated={setUser} /> : children}
+          </main>
           {showSettings && user && (
             <SettingsSheet
               me={user}
@@ -76,5 +84,6 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </div>
       </QuickCreateProvider>
     </ConfirmProvider>
+    </MeProvider>
   );
 }

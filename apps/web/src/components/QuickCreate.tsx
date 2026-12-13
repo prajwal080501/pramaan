@@ -1,5 +1,6 @@
 "use client";
 
+import { useMe } from "./MeProvider";
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -50,12 +51,16 @@ export function QuickCreateProvider({ children }: { children: ReactNode }) {
   const [payment, setPayment] = useState<{ client: ClientRef | null; onSaved?: () => void } | null>(null);
 
   const newInvoice = (c: ClientRef | null = null) => openNewInvoice(router, c);
+  const { can } = useMe();
+  const canMatters = can("matters");
+  const canClients = can("clients");
+  const canBilling = can("billing");
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k !== "n" && k !== "c" && k !== "i") return;
+      if (!((k === "n" && canMatters) || (k === "c" && canClients) || (k === "i" && canBilling))) return;
       // Don't stack a second sheet on an open one.
       if (document.querySelector('[role="dialog"]')) return;
       e.preventDefault();
@@ -65,7 +70,7 @@ export function QuickCreateProvider({ children }: { children: ReactNode }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [router]);
+  }, [router, canMatters, canClients, canBilling]);
 
   return (
     <Ctx.Provider
@@ -124,6 +129,7 @@ export function useIsMac() {
 /** Toolbar ＋ button with a small menu: New Space, New Client. */
 export function NewMenu() {
   const { newSpace, newClient, newInvoice, recordPayment } = useQuickCreate();
+  const { can } = useMe();
   const mac = useIsMac();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -155,11 +161,11 @@ export function NewMenu() {
   }
 
   const items = [
-    { label: "New Space", key: "N", icon: <Icons.Layers className="h-4 w-4" />, run: () => newSpace() },
-    { label: "New Client", key: "C", icon: <Icons.Person className="h-4 w-4" />, run: newClient },
-    { label: "New Invoice", key: "I", icon: <Icons.Receipt className="h-4 w-4" />, run: () => newInvoice() },
-    { label: "Record Payment", key: "", icon: <Icons.Check className="h-4 w-4" />, run: () => recordPayment() },
-  ];
+    can("matters") && { label: "New Space", key: "N", icon: <Icons.Layers className="h-4 w-4" />, run: () => newSpace() },
+    can("clients") && { label: "New Client", key: "C", icon: <Icons.Person className="h-4 w-4" />, run: newClient },
+    can("billing") && { label: "New Invoice", key: "I", icon: <Icons.Receipt className="h-4 w-4" />, run: () => newInvoice() },
+    can("billing") && { label: "Record Payment", key: "", icon: <Icons.Check className="h-4 w-4" />, run: () => recordPayment() },
+  ].filter((x) => !!x);
 
   return (
     <div ref={root} className="relative">
@@ -204,6 +210,7 @@ export function NewMenu() {
 /** Spaces · Clients switcher for the toolbar. */
 export function SectionSwitcher() {
   const pathname = usePathname();
+  const { can } = useMe();
   const section = pathname.startsWith("/clients") ? "clients" : pathname.startsWith("/billing") ? "billing" : "spaces";
   const tab = (active: boolean) =>
     `rounded-[7px] px-3 py-1 text-[13px] font-medium transition-colors ${
@@ -217,7 +224,7 @@ export function SectionSwitcher() {
           ["clients", "/clients", "Clients"],
           ["billing", "/billing", "Billing"],
         ] as const
-      ).map(([key, href, label]) => (
+      ).filter(([key]) => key !== "billing" || can("billing")).map(([key, href, label]) => (
         <Link key={key} href={href} className={tab(section === key)} aria-current={section === key ? "page" : undefined}>
           {label}
         </Link>

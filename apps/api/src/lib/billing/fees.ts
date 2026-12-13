@@ -128,7 +128,7 @@ export async function storeFeeSuggestions(documentId: string, chunks: RawChunk[]
   ]);
   const seenFees = new Set(fees.map((f) => `${f.kind}|${f.amount}`));
   const seenExp = new Set(expenses.map((e) => `${e.description}|${e.amount}`));
-  const today = new Date(`${ymdIn(new Date(), doc.space.user.timezone)}T00:00:00Z`);
+  const today = new Date(`${ymdIn(new Date(), doc.space.user?.timezone ?? "Asia/Kolkata")}T00:00:00Z`);
 
   const feeRows: Prisma.FeeItemCreateManyInput[] = [];
   for (const f of found.fees) {

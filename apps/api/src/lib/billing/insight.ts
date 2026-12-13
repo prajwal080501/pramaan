@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../prisma.js";
 import { daysBetween, ymdIn } from "./fy.js";
 import { OPEN_STATUSES, unbilledForSpace } from "./invoices.js";
@@ -23,7 +24,7 @@ export function bucketFor(daysOverdue: number): AgingBucket {
 }
 
 /** Average whole days from issue to the last payment, over the client's paid invoices. */
-export async function daysToPayByClient(userId: string, clientIds?: string[]) {
+export async function daysToPayByClient(firmId: string, clientIds?: string[]) {
   const rows = await prisma.$queryRaw<{ clientId: string; days: number; n: bigint }[]>`
     SELECT i."clientId", AVG(EXTRACT(EPOCH FROM (last_paid - i."issueDate")) / 86400)::float AS days, COUNT(*) AS n
     FROM "Invoice" i
@@ -31,7 +32,7 @@ export async function daysToPayByClient(userId: string, clientIds?: string[]) {
       SELECT MAX(p."date") AS last_paid FROM "PaymentAllocation" a JOIN "Payment" p ON p."id" = a."paymentId"
       WHERE a."invoiceId" = i."id"
     ) lp ON lp.last_paid IS NOT NULL
-    WHERE i."userId" = ${userId} AND i."status" = 'paid' AND i."clientId" IS NOT NULL
+    WHERE i."firmId" = ${firmId} AND i."status" = 'paid' AND i."clientId" IS NOT NULL
     GROUP BY i."clientId"`;
   const map = new Map<string, { days: number; invoices: number }>();
   for (const r of rows) {
@@ -41,19 +42,21 @@ export async function daysToPayByClient(userId: string, clientIds?: string[]) {
   return map;
 }
 
-export async function receivablesSummary(userId: string, now = new Date()) {
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { timezone: true } });
-  const tz = user.timezone;
+/**
+ * The firm's receivables, with dates in `tz` (the viewer's zone). Unbilled work is listed only for
+ * matters in `spaceWhere`, the ones the viewer can see.
+ */
+export async function receivablesSummary(firmId: string, tz: string, spaceWhere: Prisma.SpaceWhereInput = { firmId }, now = new Date()) {
   const today = ymdIn(now, tz);
 
   const open = await prisma.invoice.findMany({
-    where: { userId, status: { in: [...OPEN_STATUSES] } },
+    where: { firmId, status: { in: [...OPEN_STATUSES] } },
     select: {
       id: true, number: true, clientId: true, spaceId: true, issueDate: true, dueDate: true, total: true, amountPaid: true,
       status: true, snapshot: true,
     },
   });
-  const habits = await daysToPayByClient(userId);
+  const habits = await daysToPayByClient(firmId);
 
   const aging: Record<AgingBucket, bigint> = { current: 0n, "1-30": 0n, "31-60": 0n, "61-90": 0n, "90+": 0n };
   let outstanding = 0n;
@@ -88,19 +91,19 @@ export async function receivablesSummary(userId: string, now = new Date()) {
   const monthStart = new Date(`${today.slice(0, 8)}01T00:00:00Z`);
   const since90 = new Date(Date.parse(`${today}T00:00:00Z`) - 90 * 86_400_000);
   const [collected, invoiced90, readyFollowUps, spaces] = await Promise.all([
-    prisma.payment.aggregate({ where: { userId, date: { gte: monthStart } }, _sum: { amount: true } }),
+    prisma.payment.aggregate({ where: { firmId, date: { gte: monthStart } }, _sum: { amount: true } }),
     prisma.invoice.aggregate({
-      where: { userId, status: { in: ["issued", "partially_paid", "paid"] }, issueDate: { gte: since90 } },
+      where: { firmId, status: { in: ["issued", "partially_paid", "paid"] }, issueDate: { gte: since90 } },
       _sum: { total: true },
       _count: true,
     }),
     prisma.invoiceFollowUp.findMany({
-      where: { status: "ready", invoice: { userId } },
+      where: { status: "ready", invoice: { firmId } },
       orderBy: { dueAt: "asc" },
       take: 20,
       select: { id: true, dueAt: true, invoice: { select: { id: true, number: true, total: true, amountPaid: true, dueDate: true, snapshot: true } } },
     }),
-    prisma.space.findMany({ where: { userId, status: { not: "closed" } }, select: { id: true, name: true, client: { select: { name: true } } } }),
+    prisma.space.findMany({ where: { AND: [spaceWhere, { status: { not: "closed" } }] }, select: { id: true, name: true, client: { select: { name: true } } } }),
   ]);
 
   // Unbilled work per matter: few matters per firm, so one query per open matter is fine for now.
