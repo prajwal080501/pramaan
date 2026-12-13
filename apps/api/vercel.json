@@ -1,6 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["sin1"],
-  "buildCommand": "prisma generate && tsc --noEmit",
-  "crons": [{ "path": "/api/cron/tick", "schedule": "30 1 * * *" }]
+  "regions": [
+    "sin1"
+  ],
+  "buildCommand": "npx prisma generate && npx tsc --noEmit",
+  "crons": [
+    {
+      "path": "/api/cron/tick",
+      "schedule": "30 1 * * *"
+    }
+  ]
 }
