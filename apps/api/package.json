@@ -41,12 +41,5 @@
     "prisma": "^6.19.3",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3"
-  },
-  "allowScripts": {
-    "@prisma/client": true,
-    "@prisma/engines": true,
-    "prisma": true,
-    "bcrypt": true,
-    "esbuild": true
   }
 }

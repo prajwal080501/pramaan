@@ -1,4 +1,4 @@
-import LlamaCloud, { toFile } from "@llamaindex/llama-cloud";
+import { LlamaCloud, toFile } from "@llamaindex/llama-cloud";
 
 const client = new LlamaCloud({
   apiKey: process.env.LLAMA_CLOUD_API_KEY,
