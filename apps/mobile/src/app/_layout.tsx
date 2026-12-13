@@ -29,6 +29,7 @@ function Root() {
         <Stack.Screen name="invoice/[id]" options={{ title: "Invoice" }} />
         <Stack.Screen name="team" options={{ title: "Team" }} />
         <Stack.Screen name="join" options={{ title: "Join a firm" }} />
+        <Stack.Screen name="gmail" options={{ headerShown: false, animation: "none" }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn} redirectTo="(tabs)">
         <Stack.Screen name="login" options={{ headerShown: false }} />

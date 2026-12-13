@@ -8,6 +8,8 @@ import {
   signToken,
   verifyPassword,
   verifyToken,
+  signGmailTicket,
+  verifyGmailTicket,
 } from "../lib/auth.js";
 import { disconnectGmail, saveGmailSender } from "../lib/gmail.js";
 import { ValidationError, bool, defined, timezone } from "../lib/validate.js";
@@ -105,6 +107,34 @@ authRouter.get("/google/gmail/start", requireUser, (req, res) => {
   res.redirect(url);
 });
 
+/**
+ * Mobile: the app can't hand its Bearer token to a browser, so it asks for a short-lived ticket
+ * and opens this URL in a browser tab. Google sends the result back to the app (pramaan://gmail).
+ * Without a session cookie, the Google account must be the user's own sign-in email: a ticket
+ * sent to someone else can't attach their Gmail to another account.
+ */
+authRouter.post("/google/gmail/ticket", requireUser, async (req, res) => {
+  if (!googleConfigured()) {
+    res.status(404).json({ error: "Google isn't set up on this server." });
+    return;
+  }
+  const base = (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
+  res.json({ url: `${base}/api/auth/google/gmail/app-start?ticket=${encodeURIComponent(await signGmailTicket(req.session!.userId))}` });
+});
+
+const APP_RETURN = "pramaan://gmail";
+const appReturn = (q: Record<string, string>) => `${APP_RETURN}?${new URLSearchParams(q)}`;
+
+authRouter.get("/google/gmail/app-start", async (req, res) => {
+  const userId = typeof req.query.ticket === "string" ? await verifyGmailTicket(req.query.ticket) : null;
+  if (!userId) return void res.redirect(appReturn({ status: "error", message: "That link expired. Try again from the app." }));
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+  if (!user || !googleConfigured()) return void res.redirect(appReturn({ status: "error", message: "Gmail can't be connected right now." }));
+  const { url, state, verifier } = startGoogleAuth({ gmail: true, loginHint: user.email });
+  res.cookie(OAUTH_COOKIE, JSON.stringify({ state, verifier, purpose: "gmail", userId, app: true }), oauthCookie);
+  res.redirect(url);
+});
+
 /** Stop sending from Gmail: revokes the grant at Google and deletes the stored token. */
 authRouter.delete("/google/gmail", requireUser, async (req, res) => {
   await disconnectGmail(req.session!.userId);
@@ -115,7 +145,7 @@ authRouter.delete("/google/gmail", requireUser, async (req, res) => {
 authRouter.get("/google/callback", async (req, res) => {
   const { maxAge: _m, ...clear } = oauthCookie;
   res.clearCookie(OAUTH_COOKIE, clear);
-  let saved: { state?: string; verifier?: string; next?: string; invite?: string; purpose?: string; userId?: string } = {};
+  let saved: { state?: string; verifier?: string; next?: string; invite?: string; purpose?: string; userId?: string; app?: boolean } = {};
   try {
     saved = JSON.parse(req.cookies?.[OAUTH_COOKIE] ?? "{}");
   } catch {
@@ -141,21 +171,31 @@ authRouter.get("/google/callback", async (req, res) => {
 async function gmailCallback(
   req: import("express").Request,
   res: import("express").Response,
-  saved: { state?: string; verifier?: string; next?: string; userId?: string }
+  saved: { state?: string; verifier?: string; next?: string; userId?: string; app?: boolean }
 ) {
   const next = safeNext(saved.next);
   const sep = next.includes("?") ? "&" : "?";
-  const fail = (msg: string) => res.redirect(`${next}${sep}gmail_error=${encodeURIComponent(msg)}`);
+  const fail = (msg: string) =>
+    res.redirect(saved.app ? appReturn({ status: "error", message: msg }) : `${next}${sep}gmail_error=${encodeURIComponent(msg)}`);
   if (typeof req.query.error === "string") return fail("Gmail wasn't connected.");
   if (!saved.state || req.query.state !== saved.state || typeof req.query.code !== "string" || !saved.verifier) {
     return fail("That took too long. Please try again.");
   }
-  const session = await verifyToken(req.cookies?.[AUTH_COOKIE] ?? "");
-  if (!session || session.userId !== saved.userId) return fail("Sign in again, then connect Gmail.");
+  // Web: the browser's own session must be the user who started. App: the ticket named the user,
+  // and the Google account must be that user's sign-in email (checked below).
+  const userId = saved.app ? saved.userId : (await verifyToken(req.cookies?.[AUTH_COOKIE] ?? ""))?.userId;
+  if (!userId || userId !== saved.userId) return fail("Sign in again, then connect Gmail.");
   try {
     const tokens = await exchangeCode(req.query.code, saved.verifier);
-    await saveGmailSender(session.userId, await verifyGoogleIdToken(tokens.id_token), tokens);
-    res.redirect(`${next}${sep}gmail=connected`);
+    const claims = await verifyGoogleIdToken(tokens.id_token);
+    if (saved.app) {
+      const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+      if (!user || user.email.toLowerCase() !== claims.email) {
+        return fail(`Choose the Google account ${user?.email ?? "you sign in with"}. To use another Gmail, connect it from the website.`);
+      }
+    }
+    await saveGmailSender(userId, claims, tokens);
+    res.redirect(saved.app ? appReturn({ status: "connected" }) : `${next}${sep}gmail=connected`);
   } catch (err) {
     fail(err instanceof ValidationError ? err.message : "Gmail couldn't be connected. Please try again.");
   }

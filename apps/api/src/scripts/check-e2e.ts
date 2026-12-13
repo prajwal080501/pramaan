@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
-import { signToken } from "../lib/auth.js";
+import { signGmailTicket, signToken, verifyGmailTicket } from "../lib/auth.js";
 import { indexDocument } from "../ingest/pipeline.js";
 import { hybridSearch } from "../lib/retrieval.js";
 import { REDACTED_ANSWER } from "../lib/citations.js";
@@ -1076,6 +1076,18 @@ try {
       disconnect.status === 200 &&
       leftover === 0,
     "Gmail tokens are encrypted and tamper-evident; connecting needs a session and asks for gmail.send offline; disconnect deletes the token"
+  );
+  // The mobile Gmail-connect ticket is never a session, and a session is never a ticket.
+  const ticket = await signGmailTicket(mobileUser.id);
+  const ticketAsSession = await fetch(`${API}/api/auth/me`, { headers: { Authorization: `Bearer ${ticket}` } });
+  const badTicket = await fetch(`${API}/api/auth/google/gmail/app-start?ticket=${encodeURIComponent(mobileUser.token ?? "")}`, { redirect: "manual" });
+  check(
+    ticketAsSession.status === 401 &&
+      (await verifyGmailTicket(ticket)) === mobileUser.id &&
+      (await verifyGmailTicket(mobileUser.token ?? "")) === null &&
+      badTicket.status === 302 &&
+      (badTicket.headers.get("location") ?? "").startsWith("pramaan://gmail?status=error"),
+    "a Gmail-connect ticket can't be used as a session, and a session token isn't accepted as a ticket"
   );
   if (mobileUser.id) await dropUser(mobileUser.id);
 

@@ -3,12 +3,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { OutcomeSheet } from "@/components/OutcomeSheet";
-import { Card, Chip, Empty, ErrorText, Icon, Loading, SectionTitle } from "@/components/ui";
+import { Card, Chip, Empty, ErrorText, FadeIn, Hero, HeroButton, Icon, Loading, Pressy, SectionTitle, tick } from "@/components/ui";
 import { api } from "@/lib/api";
 import { openPdf } from "@/lib/pdf";
 import { addDays, dayLabel, relativeDay, timeOf } from "@/lib/dates";
 import { useCan, useSession } from "@/lib/session";
-import { c, radius, type } from "@/lib/theme";
+import { c, gradient, radius, shadow, type } from "@/lib/theme";
 import { OUTCOME_LABEL, type DiaryDay, type DiaryReminder, type Hearing } from "@/lib/types";
 
 export default function Today() {
@@ -76,17 +76,40 @@ export default function Today() {
           />
         }
       >
-        <Text style={type.small}>{me?.firm?.name}</Text>
-        <View style={s.header}>
-          <Text style={type.title}>{shown ? relativeDay(shown, today) : "Today"}</Text>
-          <View style={{ flexDirection: "row", gap: 4 }}>
-            <RoundButton icon="chevron_left" label="Previous day" onPress={() => setDay(addDays(shown, -1))} />
-            {!isToday ? <RoundButton icon="today" label="Back to today" onPress={() => setDay(null)} /> : null}
-            <RoundButton icon="chevron_right" label="Next day" onPress={() => setDay(addDays(shown, 1))} />
-            <RoundButton icon="picture_as_pdf" label="Day sheet PDF" onPress={() => openPdf(`/diary/${shown}/pdf`, `Diary ${shown}`).catch((e) => setError(e instanceof Error ? e.message : "Could not open the PDF"))} />
-          </View>
-        </View>
-        {shown ? <Text style={type.small}>{dayLabel(shown, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</Text> : null}
+        <FadeIn>
+          <Hero
+            eyebrow={me?.firm?.name}
+            title={shown ? relativeDay(shown, today) : "Today"}
+            subtitle={shown ? dayLabel(shown, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : null}
+            right={
+              <HeroButton
+                icon="picture_as_pdf"
+                label="Day sheet PDF"
+                onPress={() => openPdf(`/diary/${shown}/pdf`, `Diary ${shown}`).catch((e) => setError(e instanceof Error ? e.message : "Could not open the PDF"))}
+              />
+            }
+          >
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <HeroStat value={data?.hearingCount ?? 0} label={data?.hearingCount === 1 ? "hearing" : "hearings"} />
+              <HeroStat value={(data?.due.overdue.length ?? 0) + (data?.due.today.length ?? 0)} label="due" warn={!!data?.due.overdue.length} />
+              <HeroStat value={data?.pending.length ?? 0} label="to record" warn={!!data?.pending.length} />
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <HeroButton icon="chevron_left" label="Previous day" onPress={() => setDay(addDays(shown, -1))} />
+              <Pressy
+                accessibilityRole="button"
+                accessibilityLabel="Back to today"
+                haptic="select"
+                disabled={isToday}
+                onPress={() => setDay(null)}
+                style={[s.todayPill, isToday && { backgroundColor: "rgba(255,255,255,0.95)" }]}
+              >
+                <Text style={{ color: isToday ? c.brand : "#fff", fontWeight: "700", fontSize: 14 }}>{isToday ? "Today" : "Back to today"}</Text>
+              </Pressy>
+              <HeroButton icon="chevron_right" label="Next day" onPress={() => setDay(addDays(shown, 1))} />
+            </View>
+          </Hero>
+        </FadeIn>
 
         {error ? (
           <View style={{ marginTop: 16 }}>
@@ -94,6 +117,7 @@ export default function Today() {
           </View>
         ) : null}
 
+        <FadeIn key={shown} delay={80}>
         {data && data.pending.length > 0 ? (
           <>
             <SectionTitle>Outcome not recorded</SectionTitle>
@@ -142,30 +166,34 @@ export default function Today() {
         ) : null}
 
         {empty ? <Empty icon="event_available" title={isToday ? "A clear day" : "Nothing on this day"} text="Hearings, deadlines and notes show up here." /> : null}
+        </FadeIn>
       </ScrollView>
 
       {toast ? (
-        <View style={s.toast}>
-          <Icon name="check_circle" color="#fff" size={18} />
+        <FadeIn key={toast} style={s.toast}>
+          <Icon name="check_circle" color="#5ee38a" size={20} />
           <Text style={{ color: "#fff", fontWeight: "600", flex: 1 }}>{toast}</Text>
-        </View>
+        </FadeIn>
       ) : null}
 
-      <Pressable
+      <Pressy
         accessibilityRole="button"
         accessibilityLabel="Quick capture"
-        style={({ pressed }) => [s.fab, pressed && { opacity: 0.85 }]}
+        haptic="light"
+        scaleTo={0.92}
+        style={s.fab}
         onPress={() => router.push({ pathname: "/capture", params: shown && !isToday ? { day: shown } : {} })}
       >
         <Icon name="edit_note" color="#fff" size={22} />
         <Text style={{ color: "#fff", fontWeight: "700", fontSize: 15 }}>Capture</Text>
-      </Pressable>
+      </Pressy>
 
       <OutcomeSheet
         hearing={sheet}
         today={today}
         onClose={() => setSheet(null)}
         onSaved={(msg) => {
+          tick("success");
           setSheet(null);
           setToast(msg);
           reload();
@@ -175,11 +203,12 @@ export default function Today() {
   );
 }
 
-function RoundButton({ icon, label, onPress }: { icon: "chevron_left" | "chevron_right" | "today" | "picture_as_pdf"; label: string; onPress: () => void }) {
+function HeroStat({ value, label, warn }: { value: number; label: string; warn?: boolean }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={s.round} hitSlop={6}>
-      <Icon name={icon} color={c.brand} />
-    </Pressable>
+    <View style={s.heroStat}>
+      <Text style={{ color: "#fff", fontSize: 22, fontWeight: "800" }}>{value}</Text>
+      <Text style={{ color: warn ? "#ffd8b0" : "rgba(255,255,255,0.85)", fontSize: 12, fontWeight: "600" }}>{label}</Text>
+    </View>
   );
 }
 
@@ -247,8 +276,8 @@ function DueRow({ r, first, today, overdue }: { r: DiaryReminder; first: boolean
 }
 
 const s = StyleSheet.create({
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 2 },
-  round: { width: 38, height: 38, borderRadius: 19, backgroundColor: c.card, alignItems: "center", justifyContent: "center" },
+  heroStat: { flex: 1, backgroundColor: "rgba(255,255,255,0.16)", borderRadius: 16, paddingVertical: 10, paddingHorizontal: 12 },
+  todayPill: { flex: 1, height: 38, borderRadius: 19, backgroundColor: "rgba(255,255,255,0.2)", alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 16, paddingVertical: 14 },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line },
   record: { backgroundColor: c.brandSoft, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, alignSelf: "center" },
@@ -260,10 +289,11 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     backgroundColor: c.brand,
-    paddingHorizontal: 20,
-    height: 54,
-    borderRadius: 27,
-    elevation: 4,
+    experimental_backgroundImage: gradient,
+    paddingHorizontal: 22,
+    height: 56,
+    borderRadius: 28,
+    boxShadow: shadow.raised,
   },
   toast: {
     position: "absolute",
@@ -273,8 +303,9 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    backgroundColor: c.label,
+    backgroundColor: "rgba(29,29,31,0.94)",
     padding: 14,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
+    boxShadow: "0px 10px 30px rgba(0,0,0,0.25)",
   },
 });

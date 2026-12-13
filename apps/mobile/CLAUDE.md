@@ -13,3 +13,5 @@ Expo SDK 58 app in `apps/mobile`, **not** an npm workspace: it has its own `node
 - Feature parity with the web: when a web feature changes, update the matching screen here. Tabs and actions are hidden with `useCan(permission)`; the API still enforces every check.
 - PDFs (invoices, day sheet) download with the Bearer header to the cache and open through `expo-sharing` (`src/lib/pdf.ts`).
 - Android package is `app.pramaan.mobile` (renamed from `app.verbatix.mobile`, so it installs alongside, not over, the old build).
+- Look: shared pieces in `src/components/ui.tsx` (`Pressy` springs and ticks, `Hero` gradient header, `FadeIn`, skeleton `Loading`). Gradients and shadows are RN style props (`experimental_backgroundImage`, `boxShadow`); colours in `src/lib/theme.ts`. Set the tab bar's colours explicitly in `(tabs)/_layout.tsx`, or Android draws it dark.
+- Gmail: the app can't give the browser its Bearer token, so `POST /auth/google/gmail/ticket` returns a 5-minute link that `expo-web-browser` opens; Google returns to `pramaan://gmail` (`src/app/gmail.tsx` only steps back). Over this path the Gmail must be the user's sign-in email.

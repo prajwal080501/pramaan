@@ -31,7 +31,28 @@ export function signToken(payload: Session): Promise<string> {
 export async function verifyToken(token: string): Promise<Session | null> {
   try {
     const { payload } = await jwtVerify(token, SECRET);
-    return { userId: payload.userId as string, email: payload.email as string };
+    // Only session tokens: anything with an audience (e.g. a Gmail-connect ticket) is not one.
+    if (payload.aud !== undefined || typeof payload.userId !== "string" || typeof payload.email !== "string") return null;
+    return { userId: payload.userId, email: payload.email };
+  } catch {
+    return null;
+  }
+}
+
+const TICKET_AUDIENCE = "gmail-connect";
+
+/**
+ * A 5-minute ticket that lets the mobile app open the Gmail-connect flow in a browser, which has
+ * no session cookie. It carries `uid`, not `userId`, and an audience, so it never works as a session.
+ */
+export function signGmailTicket(userId: string): Promise<string> {
+  return new SignJWT({ uid: userId }).setProtectedHeader({ alg: "HS256" }).setAudience(TICKET_AUDIENCE).setExpirationTime("5m").setIssuedAt().sign(SECRET);
+}
+
+export async function verifyGmailTicket(ticket: string): Promise<string | null> {
+  try {
+    const { payload } = await jwtVerify(ticket, SECRET, { audience: TICKET_AUDIENCE });
+    return typeof payload.uid === "string" ? payload.uid : null;
   } catch {
     return null;
   }

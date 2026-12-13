@@ -2,9 +2,9 @@ import Constants from "expo-constants";
 import * as Linking from "expo-linking";
 import { useState } from "react";
 import { router } from "expo-router";
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Card, ErrorText, Icon, SectionTitle } from "@/components/ui";
+import { Card, ErrorText, FadeIn, Hero, Icon, SectionTitle, Toggle as Switch } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useCan, useSession } from "@/lib/session";
 import { c, type } from "@/lib/theme";
@@ -26,17 +26,18 @@ export default function Settings() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }} edges={["top"]}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-        <Text style={type.title}>Me</Text>
-
-        <Card style={{ flexDirection: "row", alignItems: "center", gap: 14, marginTop: 16 }}>
-          <View style={s.avatar}>
-            <Text style={{ color: "#fff", fontSize: 20, fontWeight: "700" }}>{(me.name || me.email).slice(0, 1).toUpperCase()}</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={type.heading}>{me.name || me.email}</Text>
-            <Text style={type.small}>{me.email}</Text>
-          </View>
-        </Card>
+        <FadeIn>
+          <Hero
+            eyebrow={me.firm ? `${me.firm.name}${me.role ? ` · ${ROLE_LABEL[me.role as Role] ?? me.role}` : ""}` : null}
+            title={me.name || me.email.split("@")[0]}
+            subtitle={me.email}
+            right={
+              <View style={s.avatar}>
+                <Text style={{ color: c.brand, fontSize: 22, fontWeight: "800" }}>{(me.name || me.email).slice(0, 1).toUpperCase()}</Text>
+              </View>
+            }
+          />
+        </FadeIn>
 
         {me.firms.length > 0 ? (
           <>
@@ -112,22 +113,26 @@ function Toggle({ label, hint, value, onChange, divider }: { label: string; hint
         <Text style={type.body}>{label}</Text>
         {hint ? <Text style={type.small}>{hint}</Text> : null}
       </View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: c.brand }} />
+      <Switch value={value} onChange={onChange} />
     </View>
   );
 }
 
 function Row({ icon, label, onPress, danger, divider }: { icon: "open_in_new" | "logout" | "group" | "person_add"; label: string; onPress: () => void; danger?: boolean; divider?: boolean }) {
   return (
-    <Pressable onPress={onPress} android_ripple={{ color: "rgba(0,0,0,0.05)" }} style={[s.row, divider && s.divider]}>
-      <Icon name={icon} color={danger ? c.red : c.label2} />
+    <Pressable onPress={onPress} android_ripple={{ color: "rgba(0,113,227,0.08)" }} style={[s.row, divider && s.divider]}>
+      <View style={[s.tile, danger && { backgroundColor: c.redSoft }]}>
+        <Icon name={icon} size={18} color={danger ? c.red : c.brand} />
+      </View>
       <Text style={[type.body, { flex: 1 }, danger && { color: c.red }]}>{label}</Text>
+      {danger ? null : <Icon name="chevron_right" size={18} color={c.label3} />}
     </Pressable>
   );
 }
 
 const s = StyleSheet.create({
-  avatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: c.brand, alignItems: "center", justifyContent: "center" },
+  avatar: { width: 54, height: 54, borderRadius: 27, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
+  tile: { width: 32, height: 32, borderRadius: 10, backgroundColor: c.brandSoft, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 14 },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line },
 });

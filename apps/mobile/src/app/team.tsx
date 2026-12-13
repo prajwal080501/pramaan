@@ -1,6 +1,7 @@
+import * as WebBrowser from "expo-web-browser";
 import { useState } from "react";
 import { Alert, Share, Text, View } from "react-native";
-import { Button, Card, Choice, ErrorText, Field, Loading, Pill, Row, Screen, SectionTitle, Sheet } from "@/components/ui";
+import { Button, Card, Choice, ErrorText, Field, Loading, Pill, Row, Screen, SectionTitle, Sheet, tick } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -10,7 +11,8 @@ import { useLoad } from "@/lib/useLoad";
 
 /** The firm's people and invitations. Admins change roles, invite and remove; anyone can leave. */
 export default function Team() {
-  const { refresh: refreshMe, signOut } = useSession();
+  const { me, refresh: refreshMe, signOut } = useSession();
+  const [connecting, setConnecting] = useState(false);
   const { data, error, loading, refreshing, refresh, reload } = useLoad<TeamInfo>("/team");
   const [inviting, setInviting] = useState(false);
   const [editing, setEditing] = useState<Member | null>(null);
@@ -22,10 +24,39 @@ export default function Team() {
   if (!data) return <Screen><ErrorText>{error}</ErrorText></Screen>;
   const admin = data.role === "admin";
 
-  const shareInvite = async (inv: Invitation, url?: string) => {
-    if (url) await Share.share({ message: `You're invited to join ${data.firm.name} on Pramaan as ${ROLE_LABEL[inv.role]}: ${url}` });
-    else Alert.alert("Invitation sent", `${inv.email} gets an email with the link.`);
+  const shareInvite = async (inv: Invitation, url?: string, from?: string | null) => {
+    tick("success");
+    const body = `${inv.email} gets an email${from ? ` from ${from}` : ""} with the link. It works once, for 7 days.`;
+    const share = () => void Share.share({ message: `You're invited to join ${data.firm.name} on Pramaan as ${ROLE_LABEL[inv.role]}: ${url}` });
+    Alert.alert("Invitation sent", body, url ? [{ text: "Share link", onPress: share }, { text: "Done", style: "cancel" }] : undefined);
   };
+
+  // Gmail: the API gives a 5-minute link; Google returns to the app at pramaan://gmail.
+  async function connectGmail() {
+    setConnecting(true);
+    setErr("");
+    try {
+      const { url } = await api<{ url: string }>("/auth/google/gmail/ticket", { method: "POST" });
+      const result = await WebBrowser.openAuthSessionAsync(url, "pramaan://gmail");
+      if (result.type === "success") {
+        const q = new URL(result.url).searchParams;
+        if (q.get("status") === "connected") {
+          tick("success");
+          await refreshMe();
+        } else setErr(q.get("message") || "Gmail wasn't connected.");
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Gmail couldn't be connected");
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  const disconnectGmail = () =>
+    Alert.alert("Stop sending from Gmail?", "Invitations will go out from Pramaan's email service instead.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Disconnect", style: "destructive", onPress: () => void run(api("/auth/google/gmail", { method: "DELETE" }), () => refreshMe()) },
+    ]);
 
   return (
     <Screen refreshing={refreshing} onRefresh={refresh}>
@@ -48,6 +79,20 @@ export default function Team() {
         ))}
       </Card>
 
+      {admin && (me?.gmailSender || me?.googleAvailable) ? (
+        <>
+          <SectionTitle>Send invitations from</SectionTitle>
+          <Card style={{ padding: 0 }}>
+            {me.gmailSender ? (
+              <Row first icon="mail" title={me.gmailSender} subtitle="Your Gmail · tap to disconnect" right={<Pill label="Connected" tone="green" />} onPress={disconnectGmail} />
+            ) : (
+              <Row first icon="mail" title="Pramaan's email service" subtitle="Send from your own Gmail instead, so invitations come from you" right={<Button title="Use Gmail" kind="secondary" busy={connecting} onPress={connectGmail} style={{ minHeight: 36, paddingHorizontal: 12 }} />} />
+            )}
+          </Card>
+          <Text style={[type.small, { paddingHorizontal: 4, marginTop: 6 }]}>Pramaan can only send email as you. It can&apos;t read your mailbox.</Text>
+        </>
+      ) : null}
+
       {data.invitations.length ? (
         <>
           <SectionTitle>Invitations</SectionTitle>
@@ -68,7 +113,7 @@ export default function Team() {
                           {
                             text: inv.expired ? "Send again" : "Resend",
                             onPress: () =>
-                              void run(api<{ inviteUrl?: string }>(`/team/invitations/${inv.id}/resend`, { method: "POST" }).then((r) => shareInvite(inv, r.inviteUrl)).then(reload)),
+                              void run(api<{ inviteUrl?: string; sentFrom?: string | null }>(`/team/invitations/${inv.id}/resend`, { method: "POST" }).then((r) => shareInvite(inv, r.inviteUrl, r.sentFrom))),
                           },
                         ])
                     : undefined
@@ -85,7 +130,7 @@ export default function Team() {
         onSent={(inv) => {
           setInviting(false);
           reload();
-          void shareInvite(inv, inv.inviteUrl);
+          void shareInvite(inv, inv.inviteUrl, inv.sentFrom);
         }}
       />
       <MemberSheet
