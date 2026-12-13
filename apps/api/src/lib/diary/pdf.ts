@@ -1,6 +1,5 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import PDFDocument from "pdfkit";
+import { pdfFonts } from "../fonts.js";
 import { dayDate, type DiaryDay } from "./day.js";
 
 /**
@@ -9,15 +8,14 @@ import { dayDate, type DiaryDay } from "./day.js";
  * and matter details, never document text.
  */
 
-const FONTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../assets/fonts");
 const INK = "#1d1d1f";
 const GREY = "#6e6e73";
 const LINE = "#d2d2d7";
 
 export function renderDiaryPdf(day: DiaryDay, firmName: string, timeZone: string): Promise<Buffer> {
   const doc = new PDFDocument({ size: "A4", margin: 44, info: { Title: `Diary ${day.date}` } });
-  doc.registerFont("r", path.join(FONTS, "NotoSans-Regular.ttf"));
-  doc.registerFont("b", path.join(FONTS, "NotoSans-SemiBold.ttf"));
+  doc.registerFont("r", pdfFonts().regular);
+  doc.registerFont("b", pdfFonts().semibold);
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve, reject) => {

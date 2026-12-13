@@ -4,6 +4,7 @@ import { escapeHtml, sendEmail } from "./email.js";
 import { markReadyFollowUps } from "./billing/followups.js";
 import { cleanIdempotencyKeys } from "../middleware/idempotency.js";
 import { runMorningBriefs } from "./diary/brief.js";
+import { retryPendingDocuments } from "../ingest/pipeline.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -188,25 +189,37 @@ function reminderEmail(r: ReminderWithSpace, now: Date) {
   return { to: to.email, subject, text, html };
 }
 
+/**
+ * Everything that runs on a schedule, once per call: reminder alerts, invoice follow-ups (marked
+ * ready only, never sent), morning briefs, stale idempotency keys, and documents whose processing
+ * was cut off. Called every minute by the local timer below, or by /api/cron/tick on Vercel.
+ * Each part is independent: one failing doesn't stop the others.
+ */
+export async function runScheduledWork(now = new Date()) {
+  const part = <T>(name: string, p: Promise<T>) =>
+    p.catch((err) => {
+      console.error(`${name} failed:`, err instanceof Error ? err.message : err);
+      return null;
+    });
+  const [alerts, followUps, briefs, , documents] = await Promise.all([
+    part("Reminder alerts", runDueAlerts(now)),
+    part("Follow-ups", markReadyFollowUps(now)),
+    part("Morning briefs", runMorningBriefs(now)),
+    part("Idempotency cleanup", cleanIdempotencyKeys()),
+    part("Document retry", retryPendingDocuments({ now })),
+  ]);
+  const result = { alerts, followUpsReady: followUps?.ready ?? null, briefs, documentsRetried: documents };
+  if (alerts || followUps?.ready || briefs || documents) console.log("Scheduled work:", JSON.stringify(result));
+  return result;
+}
+
 let timer: NodeJS.Timeout | null = null;
 
-/** Check for due alerts every minute. Moves to a job queue (pg-boss) with the rest of background work. */
+/** Run the scheduled work every minute in this process (local server and Docker only). */
 export function startReminderScheduler(intervalMs = 60_000) {
   if (timer) return;
-  const tick = () => {
-    runDueAlerts()
-      .then((n) => n && console.log(`Sent ${n} reminder email(s)`))
-      .catch((err) => console.error("Reminder scheduler failed:", err instanceof Error ? err.message : err));
-    // Invoice follow-ups are only marked ready here; the lawyer sends each one.
-    markReadyFollowUps()
-      .then((r) => r.ready && console.log(`${r.ready} invoice follow-up(s) ready to send`))
-      .catch((err) => console.error("Follow-up scheduler failed:", err instanceof Error ? err.message : err));
-    cleanIdempotencyKeys().catch(() => {});
-    runMorningBriefs()
-      .then((n) => n && console.log(`Sent ${n} morning brief(s)`))
-      .catch((err) => console.error("Morning brief scheduler failed:", err instanceof Error ? err.message : err));
-  };
+  const tick = () => void runScheduledWork();
   timer = setInterval(tick, intervalMs);
   timer.unref();
-  void tick();
+  tick();
 }

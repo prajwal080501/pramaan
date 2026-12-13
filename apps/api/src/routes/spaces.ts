@@ -1,7 +1,6 @@
-import { rm } from "node:fs/promises";
-import path from "node:path";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { prisma } from "../lib/prisma.js";
+import { deleteSpaceFiles } from "../lib/storage.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 import { documentsRouter } from "./documents.js";
 import { chatRouter } from "./chat.js";
@@ -118,7 +117,9 @@ spacesRouter.delete("/:id", loadSpace, async (req: Request<{ id: string }>, res)
     }
   }
   await prisma.space.delete({ where: { id: req.params.id } });
-  await rm(path.resolve(process.cwd(), "uploads", req.params.id), { recursive: true, force: true });
+  await deleteSpaceFiles(req.params.id).catch((err) =>
+    console.error("Could not delete stored files:", err instanceof Error ? err.message : err)
+  );
   res.json({ success: true });
 });
 

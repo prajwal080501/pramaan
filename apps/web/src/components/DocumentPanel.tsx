@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback } from "react";
+import { postDocument } from "@/lib/upload";
 import { Icons, Spinner, StatusDot, btnIcon, button, panelClass, useConfirm, type Tone } from "./ui";
 
 interface PendingVersion {
@@ -97,12 +98,8 @@ export default function DocumentPanel({
   async function upload(file: File, replaces?: Doc) {
     setUploading(true);
     setNotice(null);
-    const formData = new FormData();
-    formData.append("file", file);
-    if (replaces) formData.append("replaces", replaces.id);
-
     try {
-      const res = await fetch(`/api/spaces/${spaceId}/documents`, { method: "POST", body: formData });
+      const res = await postDocument(spaceId, file, replaces?.id);
       const data = await res.json();
       if (!res.ok) {
         setNotice({ text: data.error || "Upload failed", tone: "error" });
@@ -121,8 +118,8 @@ export default function DocumentPanel({
       }
       await loadDocs();
       if (historyFor) await loadHistory(historyFor);
-    } catch {
-      setNotice({ text: "Upload failed", tone: "error" });
+    } catch (err) {
+      setNotice({ text: err instanceof Error && err.message ? `Upload failed: ${err.message}` : "Upload failed", tone: "error" });
     } finally {
       setUploading(false);
     }

@@ -33,6 +33,23 @@ npm run check:e2e -w apps/api   # 85 checks against the running API: versions, d
 npm run eval:pdfs -w apps/api -- <pdf folder> <report.md>   # accuracy on real PDFs (see "Testing")
 ```
 
+## Deploy on Vercel
+
+Two Vercel projects from this repo: the API (`apps/api`, one Express function) and the web app (`apps/web`), which forwards `/api/*` to the API, so the login cookie stays on one domain. Docker and `npm run dev` keep working as they are.
+
+1. **Database.** In Vercel → Storage, add **Neon** (region Singapore; the API runs in `sin1` next to it). Copy its pooled URL (with `?sslmode=require&pgbouncer=true&connect_timeout=15`) and its direct URL. Create the tables once from your machine with the direct URL: `DATABASE_URL="<direct url>" npm run db:deploy -w apps/api` (the first migration enables pgvector).
+2. **File storage.** In Vercel → Storage, create a **Blob** store with **private** access. Its `BLOB_READ_WRITE_TOKEN` goes to the API project.
+3. **API project.** New project from the repo, root directory `apps/api`; framework is detected as Express (`src/app.ts`). Environment: `DATABASE_URL` (pooled), `GEMINI_API_KEY`, `LLAMA_CLOUD_API_KEY`, `JWT_SECRET`, `BLOB_READ_WRITE_TOKEN`, `CRON_SECRET` (`openssl rand -hex 32`), `APP_URL` (the web app's URL), and any optional ones you use (email, `APP_ENCRYPTION_KEY`, Google).
+4. **Web project.** New project, root directory `apps/web`. Environment: `API_URL` (the API project's URL, e.g. `https://verbatix-api.vercel.app`) and the same `JWT_SECRET`. Redeploy the web app whenever `API_URL` changes (it is read at build time).
+5. **Every-minute schedule.** Reminder alerts, morning briefs and follow-ups need a tick every minute; Vercel Hobby's cron runs once a day (`vercel.json` keeps one daily run as a backup). On [cron-job.org](https://cron-job.org) (free), create a job: URL `https://<api-project>/api/cron/tick`, every minute, header `Authorization: Bearer <CRON_SECRET>`. On Vercel Pro, change the cron in `apps/api/vercel.json` to `* * * * *` instead.
+6. **Integrations.** Google sign-in redirect URI: `<APP_URL>/api/auth/google/callback`. Razorpay webhook: `<APP_URL>/api/webhooks/razorpay/<firmId>`.
+7. **Smoke test.** Sign up; upload a PDF larger than 5 MB (proves uploads go straight to Blob) and wait for it to be ready; ask a question; open an invoice PDF and the diary's Print (proves the fonts are bundled); `curl -H "Authorization: Bearer $CRON_SECRET" https://<api-project>/api/cron/tick`.
+
+What changes on Vercel, and why:
+- Files live in private Blob storage (`src/lib/storage.ts`); every read needs the server's token. The browser uploads with a token that only allows one PDF, up to 50 MB, inside that matter's folder, then registers it; the API checks the folder and the `%PDF` header again.
+- Ingestion continues after the response with `waitUntil` (`src/lib/background.ts`), up to the function limit (300 s on Hobby). A document cut off by the limit is retried by the next tick after 10 minutes, claimed so it runs once, and given up after an hour so retries can't run up parsing costs.
+- Hobby is for personal, non-commercial use: move to Pro before paying firms rely on it. Data is stored in Singapore (Neon has no Mumbai region); a Mumbai database (e.g. Supabase) is the option if firms require data in India.
+
 ## What users asked for, and what the app does
 
 | Users said | What the app does |

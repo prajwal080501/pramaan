@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { prisma } from "../lib/prisma.js";
+import { readFile } from "../lib/storage.js";
+import { runInBackground } from "../lib/background.js";
 import { embedTexts } from "../lib/embeddings.js";
 import { activateVersion } from "../lib/vectorStore.js";
 import { generateInsights } from "../lib/insights.js";
@@ -111,7 +111,7 @@ export async function indexDocument(documentId: string, docName: string, markdow
 /** Full ingestion of a freshly uploaded file. Never throws; failures are recorded on the document. */
 export async function ingestDocument(documentId: string, buffer: Buffer, fileName: string) {
   try {
-    await setStatus(documentId, "parsing");
+    await prisma.document.update({ where: { id: documentId }, data: { parseStatus: "parsing", parseError: null, attemptedAt: new Date() } });
     const markdown = await parsePdf(buffer, fileName);
     await prisma.document.update({ where: { id: documentId }, data: { textContent: markdown } });
     console.log(`Parsed ${fileName}`);
@@ -134,29 +134,65 @@ export async function reindexDocument(documentId: string) {
   await indexDocument(doc.id, doc.name, doc.textContent);
 }
 
-/** Resume documents left mid-pipeline by a server restart. */
-export async function retryPendingDocuments() {
-  const docs = await prisma.document.findMany({
-    where: { parseStatus: { in: ["pending", "parsing", "chunking"] } },
-    select: { id: true, name: true, filePath: true, textContent: true },
-  });
-  if (docs.length === 0) return;
-  console.log(`Retrying ${docs.length} pending document(s)...`);
+const IN_PROGRESS = ["pending", "parsing", "chunking"];
+/** A run that started this long ago and hasn't finished was cut off (it can't take this long). */
+export const STALE_AFTER_MS = 10 * 60_000;
+/** Past this age a document is given up on, so retries can't run up parsing and embedding costs. */
+export const GIVE_UP_AFTER_MS = 60 * 60_000;
 
+/**
+ * Resume documents left mid-pipeline: by a server restart (staleAfterMs 0 at startup), or by a
+ * serverless function hitting its time limit (from the scheduled tick). Each document is
+ * claimed with a conditional update on attemptedAt, so two ticks never process the same one.
+ * Documents older than an hour are marked failed instead. Returns how many were claimed; their
+ * processing continues in the background.
+ */
+export async function retryPendingDocuments(opts: { staleAfterMs?: number; now?: Date } = {}) {
+  const now = opts.now ?? new Date();
+  const staleBefore = new Date(now.getTime() - (opts.staleAfterMs ?? STALE_AFTER_MS));
+
+  await prisma.document.updateMany({
+    where: { parseStatus: { in: IN_PROGRESS }, createdAt: { lt: new Date(now.getTime() - GIVE_UP_AFTER_MS) } },
+    data: { parseStatus: "failed", parseError: "Processing timed out. Upload the file again." },
+  });
+
+  const docs = await prisma.document.findMany({
+    where: {
+      parseStatus: { in: IN_PROGRESS },
+      createdAt: { lte: staleBefore },
+      OR: [{ attemptedAt: null }, { attemptedAt: { lte: staleBefore } }],
+    },
+    select: { id: true, name: true, filePath: true, textContent: true, attemptedAt: true },
+    take: 2,
+  });
+  let retried = 0;
   for (const doc of docs) {
-    if (doc.textContent.trim()) {
-      // Already parsed: only chunk + embed again.
-      await indexDocument(doc.id, doc.name, doc.textContent).catch(async (err) => {
-        await setStatus(doc.id, "failed", err instanceof Error ? err.message : String(err)).catch(() => {});
-      });
-      continue;
-    }
-    try {
-      const buffer = await readFile(path.resolve(process.cwd(), doc.filePath));
-      await ingestDocument(doc.id, buffer, doc.name);
-    } catch {
-      console.error(`Cannot retry ${doc.name}: file not found on disk`);
-      await setStatus(doc.id, "failed", "File not found on disk for retry").catch(() => {});
-    }
+    const { count } = await prisma.document.updateMany({
+      where: { id: doc.id, attemptedAt: doc.attemptedAt, parseStatus: { in: IN_PROGRESS } },
+      data: { attemptedAt: now },
+    });
+    if (!count) continue; // another tick took it
+    retried++;
+    // Processing runs past the response (the tick must answer quickly).
+    runInBackground(retryOne(doc));
   }
+  return retried;
+}
+
+async function retryOne(doc: { id: string; name: string; filePath: string; textContent: string }) {
+  console.log(`Retrying ${doc.name}...`);
+  if (doc.textContent.trim()) {
+    // Already parsed: only chunk + embed again.
+    await indexDocument(doc.id, doc.name, doc.textContent).catch(async (err) => {
+      await setStatus(doc.id, "failed", err instanceof Error ? err.message : String(err)).catch(() => {});
+    });
+    return;
+  }
+  const buffer = await readFile(doc.filePath).catch(() => null);
+  if (!buffer) {
+    console.error(`Cannot retry ${doc.name}: stored file not found`);
+    await setStatus(doc.id, "failed", "Stored file not found for retry").catch(() => {});
+    return;
+  }
+  await ingestDocument(doc.id, buffer, doc.name);
 }

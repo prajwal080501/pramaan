@@ -29,6 +29,9 @@ import { markReadyFollowUps } from "../lib/billing/followups.js";
 import { createFirmFor, todayIn } from "../lib/access.js";
 import { parseCapture, addDays } from "../lib/diary/parse.js";
 import { runMorningBriefs } from "../lib/diary/brief.js";
+import { retryPendingDocuments } from "../ingest/pipeline.js";
+import { deleteFiles, deleteSpaceFiles, newKey, putFile, readFile as readStored } from "../lib/storage.js";
+import app from "../app.js";
 import { zonedTime } from "../lib/reminders.js";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import { signInWithGoogle, verifyGoogleIdToken } from "../lib/google.js";
@@ -957,6 +960,71 @@ try {
   process.env.EMAIL_PROVIDER = savedProvider;
   check(early === 0 && first === 1 && second === 0, "the morning brief goes once, at 7:00 in the user's zone");
   await p.user.deleteMany({ where: { id: { in: teamUsers.splice(0) } } });
+
+  // 16. Serverless readiness: scheduled work over HTTP, bounded document retries, storage.
+  const savedSecret = process.env.CRON_SECRET;
+  process.env.CRON_SECRET = "check-cron-secret";
+  const server = app.listen(0);
+  const port = (server.address() as { port: number }).port;
+  const tick = (auth?: string) => fetch(`http://localhost:${port}/api/cron/tick`, { headers: auth ? { authorization: auth } : {} });
+  const noAuth = await tick();
+  const wrongAuth = await tick("Bearer nope");
+  const goodTick = await tick("Bearer check-cron-secret");
+  const tickBody = await goodTick.json();
+  delete process.env.CRON_SECRET;
+  const noSecret = await tick("Bearer check-cron-secret");
+  server.close();
+  process.env.CRON_SECRET = savedSecret;
+  check(
+    noAuth.status === 401 && wrongAuth.status === 401 && goodTick.status === 200 && "alerts" in tickBody && noSecret.status === 404,
+    "/api/cron/tick runs the scheduled work only with the secret, and doesn't exist without one"
+  );
+
+  // A run cut off 12 minutes ago is retried once; one older than an hour is given up.
+  // (attemptedAt is 9 minutes ago against a clock 3 minutes ahead, so the running API's own
+  // scheduler doesn't take it first. No stored file, so the retry fails fast without paid calls.)
+  const ahead = new Date(Date.now() + 3 * 60_000);
+  const stuck = await p.document.create({
+    data: { name: "Stuck.pdf", filePath: "spaces/none/stuck.pdf", spaceId: created.id, parseStatus: "parsing", contentHash: "stuck-1",
+      createdAt: new Date(Date.now() - 15 * 60_000), attemptedAt: new Date(Date.now() - 9 * 60_000) },
+  });
+  const ancient = await p.document.create({
+    data: { name: "Ancient.pdf", filePath: "spaces/none/ancient.pdf", spaceId: created.id, parseStatus: "pending", contentHash: "ancient-1",
+      createdAt: new Date(Date.now() - 2 * 3600_000) },
+  });
+  const claimed = await retryPendingDocuments({ now: ahead });
+  const again2 = await retryPendingDocuments({ now: ahead });
+  let stuckAfter = await p.document.findUniqueOrThrow({ where: { id: stuck.id } });
+  for (let i = 0; i < 20 && stuckAfter.parseStatus !== "failed"; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    stuckAfter = await p.document.findUniqueOrThrow({ where: { id: stuck.id } });
+  }
+  const ancientAfter = await p.document.findUniqueOrThrow({ where: { id: ancient.id } });
+  check(
+    claimed >= 1 && again2 === 0 && stuckAfter.parseStatus === "failed" && /not found/.test(stuckAfter.parseError ?? "") &&
+      ancientAfter.parseStatus === "failed" && /timed out/.test(ancientAfter.parseError ?? ""),
+    "documents cut off mid-processing are retried once per stale run, and given up after an hour"
+  );
+  await p.document.deleteMany({ where: { id: { in: [stuck.id, ancient.id] } } });
+
+  const key = newKey(created.id, "Round trip.pdf");
+  await putFile(key, Buffer.from("%PDF-1.4 round trip"));
+  const roundTrip = (await readStored(key))?.toString();
+  await deleteFiles([key]);
+  const afterDelete = await readStored(key);
+  await putFile(newKey(created.id, "b.pdf"), Buffer.from("%PDF-1.4"));
+  await deleteSpaceFiles(created.id);
+  check(
+    key.startsWith(`spaces/${created.id}/`) && roundTrip === "%PDF-1.4 round trip" && afterDelete === null &&
+      !existsSync(path.resolve(process.cwd(), "uploads", "spaces", created.id)),
+    "stored files round-trip, and deleting a document or a matter removes them"
+  );
+  const foreignBlob = await mApi("/documents", "POST", { blobPath: `spaces/${intruderSpace.id}/x.pdf`, name: "x.pdf" });
+  const tokenDirect = await mApi("/documents/upload-token", "POST", { type: "blob.generate-client-token", payload: { pathname: `spaces/${created.id}/x.pdf` } });
+  check(
+    foreignBlob.status === 404 && tokenDirect.status === 400,
+    "a registered upload must come from this matter's own folder; client upload tokens only exist in Blob mode"
+  );
 
   await dropUser(intruder.id);
 } finally {

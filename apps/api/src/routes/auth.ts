@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma.js";
+import { usesBlob } from "../lib/storage.js";
 import {
   AUTH_COOKIE,
   authCookieOptions,
@@ -69,7 +70,8 @@ authRouter.post("/login", async (req, res) => {
 
 /** Which sign-in methods the login page should offer. */
 authRouter.get("/providers", (_req, res) => {
-  res.json({ password: true, google: googleConfigured() });
+  // uploads: "blob" = the browser uploads PDFs straight to private Vercel Blob storage first.
+  res.json({ password: true, google: googleConfigured(), uploads: usesBlob() ? "blob" : "direct" });
 });
 
 const OAUTH_COOKIE = "g_oauth";

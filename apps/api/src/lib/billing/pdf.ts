@@ -1,6 +1,5 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import PDFDocument from "pdfkit";
+import { pdfFonts } from "../fonts.js";
 import type { Invoice, InvoiceLine } from "@prisma/client";
 import { amountInWords } from "./words.js";
 import { formatINR } from "./money.js";
@@ -9,10 +8,9 @@ import type { Snapshot } from "./invoices.js";
 
 /**
  * The invoice as an A4 PDF, drawn with pdfkit. Noto Sans is bundled (assets/fonts, OFL) because
- * the built-in PDF fonts have no ₹ glyph. Drafts carry a DRAFT watermark and no number.
+ * the built-in PDF fonts have no ₹ glyph (lib/fonts.ts). Drafts carry a DRAFT watermark and no number.
  */
 
-const FONTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../assets/fonts");
 const INK = "#1d1d1f";
 const GREY = "#6e6e73";
 const LINE = "#d2d2d7";
@@ -28,8 +26,8 @@ const state = (code: string | null | undefined) => (code ? `${GST_STATES[code] ?
 
 export function renderInvoicePdf(inv: Invoice & { lines: InvoiceLine[] }, snapshot: Snapshot, paymentLink?: string | null): Promise<Buffer> {
   const doc = new PDFDocument({ size: "A4", margin: 48, info: { Title: inv.number ? `Invoice ${inv.number}` : "Draft invoice" } });
-  doc.registerFont("r", path.join(FONTS, "NotoSans-Regular.ttf"));
-  doc.registerFont("b", path.join(FONTS, "NotoSans-SemiBold.ttf"));
+  doc.registerFont("r", pdfFonts().regular);
+  doc.registerFont("b", pdfFonts().semibold);
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve, reject) => {

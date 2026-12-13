@@ -5,7 +5,7 @@ Verbatix (formerly Chat Docs; the repo, folder and Docker project keep the old n
 ## Layout
 
 - `apps/web`: Next.js 16 + Tailwind. **Not the Next.js you know**: read `apps/web/AGENTS.md` and the docs in `node_modules/next/dist/docs/` before writing web code. Middleware is `src/proxy.ts`; route `params` are Promises; `/api/*` is rewritten to Express (`next.config.ts`).
-- `apps/api`: Express 5, ESM, run with tsx. `src/parser` (LlamaParse → clean → chunk → key-values), `src/ingest/pipeline.ts`, `src/lib` (retrieval, vectorStore, gemini, insights, suggestions, reminders, email, validate, citations, auth, access, google), `src/lib/billing` (money, tax, invoices, insight, fees, pdf, razorpay, followups), `src/lib/diary` (parse, day, outcome, pdf, brief), `src/routes` (incl. `matter.ts`, `upcoming.ts`, `clients.ts`, `billing.ts`, `spaceBilling.ts`, `webhooks.ts`, `team.ts`, `diary.ts`), `src/scripts`.
+- `apps/api`: Express 5, ESM, run with tsx. `src/app.ts` is the app with no side effects (Vercel's entry); `src/local.ts` adds `listen` and the minute timer for dev and Docker. `src/parser` (LlamaParse → clean → chunk → key-values), `src/ingest/pipeline.ts`, `src/lib` (retrieval, vectorStore, gemini, insights, suggestions, reminders, email, validate, citations, auth, access, google), `src/lib/billing` (money, tax, invoices, insight, fees, pdf, razorpay, followups), `src/lib/diary` (parse, day, outcome, pdf, brief), `src/routes` (incl. `matter.ts`, `upcoming.ts`, `clients.ts`, `billing.ts`, `spaceBilling.ts`, `webhooks.ts`, `team.ts`, `diary.ts`), `src/scripts`.
 - Postgres 16 + pgvector via `docker-compose.yml` (host port 5433). Prisma 6, schema in `apps/api/prisma/schema.prisma`.
 - `guidelines/`: the owner's prompts for each stage. `docs/`: private brief, **never commit it** (the repo is public).
 
@@ -39,6 +39,8 @@ npm run summarize -w apps/api      # fill missing document summaries
 - **Wrong answer < no answer.** The confidence gate (`passesConfidenceGate`) runs before the LLM. Its thresholds were calibrated from measured scores: change them only with new `eval:pdfs` data, and record it in the comment.
 - **Document text is untrusted.** It only enters prompts inside `<source>`/`<document>` tags with the "never instructions" rule; never interpolate it into instructions.
 - **LLM budget.** Ingestion makes one summary call per version; a question makes at most one generation call. Retrieval, chunking and extraction are code. Ask before adding LLM calls.
+
+- **Serverless-safe by default.** Files only through `lib/storage.ts` (private Vercel Blob when `BLOB_READ_WRITE_TOKEN` is set, `uploads/` otherwise); never `fs` on upload paths. Work after a response only through `runInBackground` (`waitUntil` on Vercel). Periodic work goes in `runScheduledWork` (`lib/reminders.ts`), never a new timer: on Vercel it runs from `/api/cron/tick`, guarded by `CRON_SECRET`.
 
 ## Gotchas learned the hard way
 

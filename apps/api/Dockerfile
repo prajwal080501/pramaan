@@ -17,4 +17,4 @@ RUN npx prisma generate && npx tsc
 ENV NODE_ENV=production
 EXPOSE 4000
 # Apply pending migrations, then serve.
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/index.js"]
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/local.js"]

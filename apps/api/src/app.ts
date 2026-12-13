@@ -1,3 +1,8 @@
+/**
+ * The Express app, with no side effects: no listening, no timers. Vercel runs it as a function
+ * (this file is the entry it detects); src/local.ts wraps it in a long-running server for local
+ * development and Docker.
+ */
 import express, { type ErrorRequestHandler } from "express";
 import cookieParser from "cookie-parser";
 import multer from "multer";
@@ -10,11 +15,9 @@ import { webhooksRouter } from "./routes/webhooks.js";
 import { invitationsRouter, teamRouter } from "./routes/team.js";
 import { diaryRouter } from "./routes/diary.js";
 import { jsonReplacer } from "./middleware/idempotency.js";
-import { startReminderScheduler } from "./lib/reminders.js";
-import { retryPendingDocuments } from "./ingest/pipeline.js";
+import { cronRouter } from "./routes/cron.js";
 
 const app = express();
-const PORT = Number(process.env.API_PORT ?? 4000);
 
 // Money is BigInt paise on the server; it leaves as a plain number of paise.
 app.set("json replacer", jsonReplacer);
@@ -34,6 +37,7 @@ app.use("/api/billing", billingRouter);
 app.use("/api/team", teamRouter);
 app.use("/api/invitations", invitationsRouter);
 app.use("/api/diary", diaryRouter);
+app.use("/api/cron", cronRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found" });
@@ -50,10 +54,4 @@ const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
 };
 app.use(errorHandler);
 
-app.listen(PORT, () => {
-  console.log(`API listening on http://localhost:${PORT}`);
-  retryPendingDocuments().catch((err) =>
-    console.error("Failed to retry pending documents:", err)
-  );
-  startReminderScheduler();
-});
+export default app;

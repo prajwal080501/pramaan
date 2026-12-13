@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import { Router, type Request } from "express";
 import multer from "multer";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { prisma } from "../lib/prisma.js";
+import { deleteFiles, newKey, putFile, readFile, spacePrefix, usesBlob } from "../lib/storage.js";
+import { runInBackground } from "../lib/background.js";
 import { ingestDocument } from "../ingest/pipeline.js";
 import { redactAnswersUsing } from "../lib/citations.js";
 import { clearSuggestionsFrom } from "../lib/suggestions.js";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
-const UPLOAD_ROOT = path.resolve(process.cwd(), "uploads");
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -92,17 +93,63 @@ documentsRouter.get("/", async (req: Request<{ id: string }>, res) => {
  * with the same file name already exists in the space. An upload identical to the latest version
  * (same sha256) is skipped, so re-uploading a file never pays for parsing twice.
  */
-documentsRouter.post("/", upload.single("file"), async (req: Request<{ id: string }>, res) => {
-  const spaceId = req.params.id;
-  const file = req.file;
-  const replaces = typeof req.body?.replaces === "string" ? req.body.replaces : "";
-
-  if (!file) {
-    res.status(400).json({ error: "No file uploaded" });
+/**
+ * Client uploads (Vercel Blob): the browser sends the PDF straight to private Blob storage, which
+ * avoids the 4.5 MB request limit of serverless functions. This route only signs a token for one
+ * PDF under this matter's folder; the client then registers it with POST / { blobPath, name }.
+ */
+documentsRouter.post("/upload-token", async (req: Request<{ id: string }>, res) => {
+  const body = req.body as HandleUploadBody | undefined;
+  if (!usesBlob() || body?.type !== "blob.generate-client-token") {
+    res.status(400).json({ error: "Client uploads are not enabled" });
     return;
   }
+  const prefix = spacePrefix(req.params.id);
+  try {
+    const result = await handleUpload({
+      body,
+      request: req,
+      onBeforeGenerateToken: async (pathname) => {
+        if (!pathname.startsWith(prefix) || pathname.includes("..")) throw new Error("Invalid upload path");
+        return { allowedContentTypes: ["application/pdf"], maximumSizeInBytes: MAX_UPLOAD_BYTES, addRandomSuffix: true };
+      },
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : "Could not start the upload" });
+  }
+});
+
+/** The upload as bytes: a multipart file (direct), or a file already in Blob under this matter. */
+async function incomingFile(req: Request<{ id: string }>): Promise<{ name: string; buffer: Buffer; key: string | null } | { error: string; status: number }> {
+  if (req.file) return { name: req.file.originalname, buffer: req.file.buffer, key: null };
+  const blobPath = req.body?.blobPath;
+  if (typeof blobPath !== "string") return { error: "No file uploaded", status: 400 };
+  // Only a file in this matter's own folder: a path from another matter is "not found".
+  if (!usesBlob() || !blobPath.startsWith(spacePrefix(req.params.id)) || blobPath.includes("..")) {
+    return { error: "Upload not found", status: 404 };
+  }
+  const buffer = await readFile(blobPath);
+  if (!buffer) return { error: "Upload not found", status: 404 };
+  const name = typeof req.body?.name === "string" && req.body.name.trim() ? req.body.name.trim().slice(0, 255) : path.basename(blobPath);
+  return { name, buffer, key: blobPath };
+}
+
+documentsRouter.post("/", upload.single("file"), async (req: Request<{ id: string }>, res) => {
+  const spaceId = req.params.id;
+  const replaces = typeof req.body?.replaces === "string" ? req.body.replaces : "";
+  const incoming = await incomingFile(req);
+  if ("error" in incoming) {
+    res.status(incoming.status).json({ error: incoming.error });
+    return;
+  }
+  const file = { originalname: incoming.name, buffer: incoming.buffer };
+  // A client upload that ends up not being kept (invalid, unchanged) is removed from storage.
+  const discard = () => (incoming.key ? deleteFiles([incoming.key]).catch(() => {}) : Promise.resolve());
+
   // Check the content, not just the name: a renamed file would otherwise fail later, at the parser.
   if (!file.originalname.toLowerCase().endsWith(".pdf") || !file.buffer.subarray(0, 1024).includes("%PDF-")) {
+    await discard();
     res.status(400).json({ error: "Only PDF files are supported" });
     return;
   }
@@ -114,6 +161,7 @@ documentsRouter.post("/", upload.single("file"), async (req: Request<{ id: strin
       select: { versionGroupId: true },
     });
     if (!target) {
+      await discard();
       res.status(404).json({ error: "Document to replace not found" });
       return;
     }
@@ -135,6 +183,7 @@ documentsRouter.post("/", upload.single("file"), async (req: Request<{ id: strin
       select: { id: true, name: true, version: true, contentHash: true, parseStatus: true },
     });
     if (latest && latest.contentHash === contentHash && latest.parseStatus !== "failed") {
+      await discard();
       res.status(200).json({
         id: latest.id,
         name: latest.name,
@@ -145,13 +194,8 @@ documentsRouter.post("/", upload.single("file"), async (req: Request<{ id: strin
     }
   }
 
-  const uploadDir = path.join(UPLOAD_ROOT, spaceId);
-  await mkdir(uploadDir, { recursive: true });
-
-  const safeName = path.basename(file.originalname).replace(/[^\w.\- ]/g, "_");
-  const fileName = `${Date.now()}-${safeName}`;
-  const filePath = `uploads/${spaceId}/${fileName}`;
-  await writeFile(path.join(uploadDir, fileName), file.buffer);
+  const filePath = incoming.key ?? newKey(spaceId, file.originalname);
+  if (!incoming.key) await putFile(filePath, file.buffer);
 
   let document;
   try {
@@ -178,7 +222,7 @@ documentsRouter.post("/", upload.single("file"), async (req: Request<{ id: strin
       });
     });
   } catch (err) {
-    await unlink(path.resolve(process.cwd(), filePath)).catch(() => {});
+    await deleteFiles([filePath]).catch(() => {});
     throw err;
   }
 
@@ -191,9 +235,10 @@ documentsRouter.post("/", upload.single("file"), async (req: Request<{ id: strin
     unchanged: false,
   });
 
-  // Fire-and-forget: parse → chunk → embed in the background (status is polled by the UI).
+  // Parse → chunk → embed after the response (status is polled by the UI). On Vercel this keeps
+  // the function alive until it finishes (waitUntil); see lib/background.ts.
   // The previous version keeps answering until this one is fully indexed.
-  void ingestDocument(document.id, file.buffer, file.originalname);
+  runInBackground(ingestDocument(document.id, file.buffer, file.originalname));
 });
 
 /** Version history of the document that `docId` belongs to, newest first. */
@@ -271,17 +316,17 @@ documentsRouter.get("/:docId", async (req: Request<DocParams>, res) => {
     return;
   }
 
-  try {
-    const buffer = await readFile(path.resolve(process.cwd(), document.filePath));
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader(
-      "Content-Disposition",
-      `inline; filename*=UTF-8''${encodeURIComponent(document.name)}`
-    );
-    res.send(buffer);
-  } catch {
-    res.status(404).json({ error: "File not found on disk" });
+  const buffer = await readFile(document.filePath);
+  if (!buffer) {
+    res.status(404).json({ error: "File not found" });
+    return;
   }
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader(
+    "Content-Disposition",
+    `inline; filename*=UTF-8''${encodeURIComponent(document.name)}`
+  );
+  res.send(buffer);
 });
 
 /**
@@ -312,8 +357,8 @@ documentsRouter.delete("/:docId", async (req: Request<DocParams>, res) => {
     await tx.document.deleteMany({ where: { id: { in: versionIds } } });
     return redacted;
   });
-  await Promise.all(
-    versions.map((v) => unlink(path.resolve(process.cwd(), v.filePath)).catch(() => {}))
+  await deleteFiles(versions.map((v) => v.filePath)).catch((err) =>
+    console.error("Could not delete stored files:", err instanceof Error ? err.message : err)
   );
 
   res.json({ success: true, deletedVersions: versions.length, redactedAnswers });
