@@ -4,6 +4,7 @@ import multer from "multer";
 import { authRouter } from "./routes/auth.js";
 import { spacesRouter } from "./routes/spaces.js";
 import { upcomingRouter } from "./routes/upcoming.js";
+import { clientsRouter } from "./routes/clients.js";
 import { startReminderScheduler } from "./lib/reminders.js";
 import { retryPendingDocuments } from "./ingest/pipeline.js";
 
@@ -19,6 +20,7 @@ app.get("/api/health", (_req, res) => {
 app.use("/api/auth", authRouter);
 app.use("/api/spaces", spacesRouter);
 app.use("/api/reminders", upcomingRouter);
+app.use("/api/clients", clientsRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found" });

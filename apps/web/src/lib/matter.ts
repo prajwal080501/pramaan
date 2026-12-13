@@ -7,7 +7,8 @@ export interface Matter {
   name: string;
   createdAt: string;
   matterNumber: string | null;
-  clientName: string | null;
+  clientId: string | null;
+  client: ClientRef | null;
   practiceArea: string | null;
   status: MatterStatus;
   openedAt: string | null;
@@ -15,6 +16,60 @@ export interface Matter {
   court: string | null;
   caseNumber: string | null;
   judge: string | null;
+}
+
+export type ClientType = "individual" | "organisation";
+
+export interface ClientRef {
+  id: string;
+  name: string;
+  type: ClientType;
+}
+
+export interface Client extends ClientRef {
+  contactPerson: string | null;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+  taxId: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+/** A row of GET /clients. */
+export interface ClientListItem extends Client {
+  matters: number;
+  openMatters: number;
+  overdueReminders: number;
+}
+
+/** GET /clients/:id */
+export interface ClientDetail extends Client {
+  matters: {
+    id: string;
+    name: string;
+    matterNumber: string | null;
+    status: MatterStatus;
+    court: string | null;
+    caseNumber: string | null;
+    nextReminder: { id: string; title: string; kind: ReminderKind; dueAt: string; allDay: boolean } | null;
+    overdueReminders: number;
+  }[];
+  reminders: { id: string; title: string; kind: ReminderKind; dueAt: string; allDay: boolean; spaceId: string; spaceName: string }[];
+}
+
+export const CLIENT_TYPE_LABEL: Record<ClientType, string> = { individual: "Individual", organisation: "Organisation" };
+
+/** Up to two initials for avatars. */
+export function initials(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .filter((w) => /^[\p{L}\p{N}]/u.test(w))
+      .slice(0, 2)
+      .map((w) => w[0]!.toUpperCase())
+      .join("") || "?"
+  );
 }
 
 export type PartyRole = "client" | "opposing_party" | "opposing_counsel" | "our_counsel" | "witness" | "expert" | "other";

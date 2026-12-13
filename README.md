@@ -40,7 +40,7 @@ npm run eval:pdfs -w apps/api -- <pdf folder> <report.md>   # accuracy on real P
 | "I can't have answers coming from the old version." | Uploading a file with the same name, or clicking "New version", creates version N+1. The old version keeps answering until the new one is fully indexed. The switch happens in one transaction, after which the old version's chunks are gone and it can never be searched. Older answers that cited the old version show "v1 replaced by v2". An identical re-upload is detected by hash and skipped. |
 | "My files are long PDFs full of tables." | LlamaParse turns PDFs into Markdown, keeping tables. The cleaner converts HTML tables to Markdown and strips repeated headers and footers. The chunker never splits a table mid-row. When a table is too large for one chunk, every piece repeats the header row and the table's caption. Table rows are also embedded as `key: value` facts. Page markers give each chunk an exact page number. |
 | "Half my documents were written by other people." | After upload, each document gets a 2–3 sentence summary and up to 4 questions it can answer. Clicking a question asks it. Document text is fenced as untrusted data in every prompt. The summary prompt is told to point out instructions aimed at an AI. |
-| "I run matters, not folders, and I can't miss a date." | Each space is a matter. It holds the matter number, client, practice area, status, and court details: court, case number, judge and next hearing. It also lists parties and contacts by role, plus reminders and a task checklist. Reminders send email alerts at the times chosen: when due, 1 hour, 1 day or 1 week before. All-day reminders fall at 9:00 AM in the user's time zone. The dashboard shows what is overdue or due in the next 7 days, and a bell in the toolbar does the same. The same summary call that runs at ingestion also suggests parties and dated deadlines found in the document. A suggestion is kept only if its quote really appears on that page. Nothing is added until the user confirms it. |
+| "I run matters, not folders, and I can't miss a date." | Each space is a matter. It holds the matter number, its client, practice area, status, and court details: court, case number, judge and next hearing. It also lists parties and contacts by role, plus reminders and a task checklist. Reminders send email alerts at the times chosen: when due, 1 hour, 1 day or 1 week before. All-day reminders fall at 9:00 AM in the user's time zone. The dashboard shows what is overdue or due in the next 7 days, and a bell in the toolbar does the same. The same summary call that runs at ingestion also suggests parties and dated deadlines found in the document. A suggestion is kept only if its quote really appears on that page. Nothing is added until the user confirms it. |
 | "When I delete something, I expect it to be gone." | Deleting a document removes every version: rows, chunks, embeddings and files on disk. It also redacts every past answer that used the document, whether it cited it or not. The text is replaced and the citation snippets are cleared. Deleting a space removes its upload folder too. |
 
 ## How it works
@@ -69,7 +69,7 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 
 **Answering** (`src/lib/gemini.ts`) is one streamed call to `gemini-3.8-flash` at temperature 0.1, given numbered `<source>` blocks and the last few turns. Short follow-ups ("and the bonus?") are detected with a heuristic and searched together with the previous question.
 
-**Data model**: `User → Space → Document (one row per version) → Chunk`, plus `ChatMessage`. Each answer stores its citations and the IDs of every document it was built from, which is what makes deletion redaction exact.
+**Data model**: `User → Client`, `User → Space (→ Client) → Document (one row per version) → Chunk`, plus `ChatMessage`. Each answer stores its citations and the IDs of every document it was built from, which is what makes deletion redaction exact.
 
 **Matters and reminders** (`src/routes/matter.ts`, `src/lib/reminders.ts`, `src/lib/suggestions.ts`):
 - A space also holds the matter fields, plus `Party`, `Reminder` and `Task` rows.
@@ -79,6 +79,12 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 - To send real email, set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM` and `APP_URL`. The default, `console`, prints emails to the API log.
 - Suggested parties and dates come from the per-document summary call, so they add no extra LLM call. `npm run summarize -w apps/api -- --extract` adds them for documents uploaded before this feature, at one call per document.
 - Deleting a document deletes its open suggestions and clears the quote and source link on anything the user confirmed.
+
+**Clients** (`src/routes/clients.ts`, web `/clients`):
+- A `Client` belongs to one user: an individual or an organisation, with contact person, email, phone, address, PAN/GSTIN and notes. A matter links to one client through `Space.clientId`. Deleting a client unlinks its matters (`ON DELETE SET NULL`); it never deletes them.
+- `GET /api/clients?q=&cursor=` searches name, contact person, email and phone, A–Z, paged by cursor. `GET /api/clients/:id` returns the profile with its matters and their open reminders.
+- Any `clientId` sent to `POST /api/spaces` or `PATCH /spaces/:id/matter` goes through `resolveClientId`, which answers 404 unless the client belongs to the session user, so nobody can attach someone else's client to their matter.
+- In the UI, the client field is a searchable picker. Its last row, "New client "…"", creates the client in place. The toolbar ＋ menu and the shortcuts ⌘/Ctrl+Shift+N (new space) and ⌘/Ctrl+Shift+C (new client) work on every page.
 
 ## Decisions and trade-offs
 
@@ -94,14 +100,16 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 
 ## Testing
 
-- `npm run check:e2e -w apps/api` uses a throwaway user against the running API. Its 24 checks cover:
+- `npm run check:e2e -w apps/api` uses a throwaway user against the running API. Its 48 checks cover:
   - answers never come from a version that is processing or replaced, and out-of-order finishes are handled;
   - identical re-uploads are skipped and history is ordered;
   - deletion removes all versions and redacts exactly the right answers, with no stored message still containing the deleted figures;
   - another user gets 404;
   - fake PDFs are rejected;
   - summaries are generated;
-  - split tables keep their caption.
+  - split tables keep their caption;
+  - matter details, parties, reminder alerts (sent once, removed on complete), tasks and suggestions;
+  - clients: create, search and update; another user's client is 404 and can't be attached to their matter; deleting a client keeps its matters.
 - `npm run eval:pdfs -w apps/api` uploads real PDFs and asks questions with known answers plus off-topic ones. It logs the gate scores for each question. Results on three deliberately messy public PDFs:
 
 | Document | Why it's hard | Questions | Result |

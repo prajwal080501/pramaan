@@ -14,6 +14,8 @@ import {
   rowInputClass,
 } from "./ui";
 import { PartySheet, ReminderSheet } from "./MatterSheets";
+import ClientPicker from "./ClientPicker";
+import Link from "next/link";
 import {
   ROLES,
   ROLE_LABEL,
@@ -21,6 +23,7 @@ import {
   STATUS_TONE,
   api,
   formatDue,
+  type ClientRef,
   type Matter,
   type MatterStatus,
   type Party,
@@ -29,14 +32,16 @@ import {
 import type { OpenSource } from "./ChatPanel";
 
 type MatterForm = Record<
-  "name" | "matterNumber" | "clientName" | "practiceArea" | "description" | "court" | "caseNumber" | "judge" | "openedAt",
+  "name" | "matterNumber" | "practiceArea" | "description" | "court" | "caseNumber" | "judge" | "openedAt",
   string
-> & { status: MatterStatus };
+> & { status: MatterStatus; client: ClientRef | null };
+
+type TextKey = Exclude<keyof MatterForm, "client" | "status">;
 
 const toForm = (m: Matter): MatterForm => ({
   name: m.name,
   matterNumber: m.matterNumber ?? "",
-  clientName: m.clientName ?? "",
+  client: m.client,
   practiceArea: m.practiceArea ?? "",
   description: m.description ?? "",
   court: m.court ?? "",
@@ -93,7 +98,7 @@ export default function MatterPanel({
     try {
       const updated = await api<Matter>(`/spaces/${spaceId}/matter`, {
         method: "PATCH",
-        body: { ...editing, openedAt: editing.openedAt || null },
+        body: { ...editing, client: undefined, clientId: editing.client?.id ?? null, openedAt: editing.openedAt || null },
       });
       setMatter(updated);
       if (updated.name !== matter?.name) onRenamed(updated.name);
@@ -127,11 +132,11 @@ export default function MatterPanel({
   const active = parties.filter((p) => p.status === "active");
   const suggested = parties.filter((p) => p.status === "suggested");
   const nextHearing = hearings[0];
-  const field = (k: keyof MatterForm) => ({
+  const field = (k: TextKey) => ({
     value: editing?.[k] ?? "",
     onChange: (e: { target: { value: string } }) => setEditing((f) => (f ? { ...f, [k]: e.target.value } : f)),
   });
-  const editRow = (label: string, k: keyof MatterForm, placeholder = "", type = "text") => (
+  const editRow = (label: string, k: TextKey, placeholder = "", type = "text") => (
     <label className="flex min-h-11 items-center gap-4 px-4 py-1.5">
       <span className="w-32 shrink-0 text-[15px] text-label">{label}</span>
       <input type={type} placeholder={placeholder} className={rowInputClass} {...field(k)} />
@@ -167,7 +172,17 @@ export default function MatterPanel({
               <>
                 {editRow("Name", "name")}
                 {editRow("Matter no.", "matterNumber", "e.g. 2026/CIV/014")}
-                {editRow("Client", "clientName", "Client name")}
+                <div className="flex min-h-11 items-start gap-4 px-4 py-2.5">
+                  <label htmlFor="matter-client" className="w-32 shrink-0 pt-px text-[15px] text-label">
+                    Client
+                  </label>
+                  <ClientPicker
+                    id="matter-client"
+                    compact
+                    value={editing.client}
+                    onChange={(client) => setEditing((f) => (f ? { ...f, client } : f))}
+                  />
+                </div>
                 {editRow("Practice area", "practiceArea", "e.g. Real estate")}
                 {editRow("Opened", "openedAt", "", "date")}
                 <div className="px-4 py-2.5">
@@ -189,7 +204,15 @@ export default function MatterPanel({
                   </span>
                 </InfoRow>
                 <InfoRow label="Matter no.">{show(matter.matterNumber)}</InfoRow>
-                <InfoRow label="Client">{show(matter.clientName)}</InfoRow>
+                <InfoRow label="Client">
+                  {matter.client ? (
+                    <Link href={`/clients/${matter.client.id}`} className="text-brand-600 hover:text-brand-800">
+                      {matter.client.name}
+                    </Link>
+                  ) : (
+                    show(null)
+                  )}
+                </InfoRow>
                 <InfoRow label="Practice area">{show(matter.practiceArea)}</InfoRow>
                 <InfoRow label="Opened">
                   {matter.openedAt ? new Date(matter.openedAt).toLocaleDateString(undefined, { dateStyle: "medium" }) : show(null)}
@@ -370,7 +393,7 @@ export default function MatterPanel({
           }}
         />
       )}
-      {!editing && active.length === 0 && suggested.length === 0 && !matter.matterNumber && !matter.clientName && (
+      {!editing && active.length === 0 && suggested.length === 0 && !matter.matterNumber && !matter.client && (
         <p className="mt-6 text-center text-[13px] text-label-2">
           Tip: tap <button onClick={() => setEditing(toForm(matter))} className="text-brand-600">Edit details</button> to add the
           matter number, client and court.

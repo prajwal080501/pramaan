@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import CreateSpaceModal from "@/components/CreateSpaceModal";
+import { useQuickCreate } from "@/components/QuickCreate";
 import { GroupedSection, Icons, SegmentedControl, StatusDot, btnIcon, btnPrimary, useConfirm } from "@/components/ui";
 import {
   KIND_LABEL,
@@ -21,7 +21,7 @@ interface Space {
   name: string;
   createdAt: string;
   matterNumber: string | null;
-  clientName: string | null;
+  client: { id: string; name: string } | null;
   status: MatterStatus;
   _count: { documents: number; messages: number };
   nextReminder: { id: string; title: string; kind: ReminderKind; dueAt: string; allDay: boolean } | null;
@@ -47,10 +47,9 @@ export default function DashboardPage() {
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [upcoming, setUpcoming] = useState<UpcomingReminder[]>([]);
   const [filter, setFilter] = useState<Filter>("open");
-  const [showModal, setShowModal] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [version, setVersion] = useState(0);
   const confirm = useConfirm();
+  const { newSpace } = useQuickCreate();
 
   useEffect(() => {
     let ignore = false;
@@ -68,7 +67,7 @@ export default function DashboardPage() {
     return () => {
       ignore = true;
     };
-  }, [version]);
+  }, []);
 
   async function handleDelete(space: Space) {
     const ok = await confirm({
@@ -97,7 +96,7 @@ export default function DashboardPage() {
           <h1 className="text-[34px] font-bold leading-tight tracking-tight text-label">Spaces</h1>
           <p className="mt-0.5 text-[15px] text-label-2">One space per matter: its documents, chat, parties and deadlines.</p>
         </div>
-        <button onClick={() => setShowModal(true)} className={btnPrimary}>
+        <button onClick={() => newSpace()} className={btnPrimary}>
           <Icons.Plus className="h-4 w-4" strokeWidth={2.4} /> New Space
         </button>
       </div>
@@ -175,7 +174,7 @@ export default function DashboardPage() {
           <p className="mb-6 mt-1 max-w-sm text-[15px] text-label-2">
             Create a space for a matter, add its PDFs, and ask questions. Every answer links back to the page it came from.
           </p>
-          <button onClick={() => setShowModal(true)} className={btnPrimary}>
+          <button onClick={() => newSpace()} className={btnPrimary}>
             <Icons.Plus className="h-4 w-4" strokeWidth={2.4} /> Create Your First Space
           </button>
         </div>
@@ -203,7 +202,7 @@ export default function DashboardPage() {
                     <StatusDot tone={STATUS_TONE[space.status]} />
                     {STATUS_LABEL[space.status]}
                     {space.matterNumber && <> · {space.matterNumber}</>}
-                    {space.clientName && <> · {space.clientName}</>}
+                    {space.client && <> · {space.client.name}</>}
                   </span>
                   <span className="mt-0.5 block truncate text-[13px] text-label-2">
                     {space._count.documents} {space._count.documents === 1 ? "document" : "documents"} ·{" "}
@@ -242,15 +241,6 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {showModal && (
-        <CreateSpaceModal
-          onClose={() => setShowModal(false)}
-          onCreated={() => {
-            setShowModal(false);
-            setVersion((v) => v + 1);
-          }}
-        />
-      )}
     </div>
   );
 }

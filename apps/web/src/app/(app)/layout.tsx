@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ConfirmProvider, Icons, button } from "@/components/ui";
 import { RemindersBell, SettingsSheet, type Me } from "@/components/Toolbar";
+import { NewMenu, QuickCreateProvider, SectionSwitcher } from "@/components/QuickCreate";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -26,48 +27,54 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <ConfirmProvider>
-      <div className="min-h-screen bg-canvas">
-        <nav className="material sticky top-0 z-40 border-b border-separator">
-          <div className="mx-auto flex h-13 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-            <Link href="/dashboard" className="flex items-center gap-2 text-[15px] font-semibold text-label">
-              <span className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-gradient-to-b from-[#2e8fff] to-brand-600 text-white shadow-[0_1px_3px_rgb(0_113_227/0.35)]">
-                <Icons.Logo className="h-4 w-4" />
-              </span>
-              Verbatix
-            </Link>
-            <div className="flex items-center gap-1">
-              {user && <RemindersBell />}
-              {user && (
-                <button
-                  onClick={() => setShowSettings(true)}
-                  className="flex items-center gap-2 rounded-full py-0.5 pl-0.5 pr-2 animate-fade-in transition-colors hover:bg-black/[0.04]"
-                  title="Settings"
-                >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-[#a1a1a6] to-[#86868b] text-[13px] font-semibold text-white">
-                    {display.charAt(0).toUpperCase()}
+      <QuickCreateProvider>
+        <div className="min-h-screen bg-canvas">
+          <nav className="material sticky top-0 z-40 border-b border-separator">
+            <div className="mx-auto flex h-13 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+              <div className="flex min-w-0 items-center gap-4">
+                <Link href="/dashboard" className="flex shrink-0 items-center gap-2 text-[15px] font-semibold text-label">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-gradient-to-b from-[#2e8fff] to-brand-600 text-white shadow-[0_1px_3px_rgb(0_113_227/0.35)]">
+                    <Icons.Logo className="h-4 w-4" />
                   </span>
-                  <span className="hidden text-[13px] text-label-2 sm:inline">{display}</span>
+                  <span className="hidden sm:inline">Verbatix</span>
+                </Link>
+                {user && <SectionSwitcher />}
+              </div>
+              <div className="flex items-center gap-1">
+                {user && <NewMenu />}
+                {user && <RemindersBell />}
+                {user && (
+                  <button
+                    onClick={() => setShowSettings(true)}
+                    className="flex items-center gap-2 rounded-full py-0.5 pl-0.5 pr-2 animate-fade-in transition-colors hover:bg-black/[0.04]"
+                    title="Settings"
+                  >
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-[#a1a1a6] to-[#86868b] text-[13px] font-semibold text-white">
+                      {display.charAt(0).toUpperCase()}
+                    </span>
+                    <span className="hidden text-[13px] text-label-2 sm:inline">{display}</span>
+                  </button>
+                )}
+                <button onClick={handleLogout} className={button("ghost", "sm")} title="Log out">
+                  <Icons.Logout className="h-4 w-4" />
+                  <span className="hidden sm:inline">Log out</span>
                 </button>
-              )}
-              <button onClick={handleLogout} className={button("ghost", "sm")} title="Log out">
-                <Icons.Logout className="h-4 w-4" />
-                <span className="hidden sm:inline">Log out</span>
-              </button>
+              </div>
             </div>
-          </div>
-        </nav>
-        <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">{children}</main>
-        {showSettings && user && (
-          <SettingsSheet
-            me={user}
-            onClose={() => setShowSettings(false)}
-            onSaved={(me) => {
-              setUser(me);
-              setShowSettings(false);
-            }}
-          />
-        )}
-      </div>
+          </nav>
+          <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">{children}</main>
+          {showSettings && user && (
+            <SettingsSheet
+              me={user}
+              onClose={() => setShowSettings(false)}
+              onSaved={(me) => {
+                setUser(me);
+                setShowSettings(false);
+              }}
+            />
+          )}
+        </div>
+      </QuickCreateProvider>
     </ConfirmProvider>
   );
 }

@@ -30,15 +30,26 @@ export function Spinner({ className = "h-3.5 w-3.5" }: { className?: string }) {
 
 /* ---------- Escape key + body scroll lock, shared by sheets and alerts ---------- */
 
+/** Open sheets and alerts, innermost last: Escape closes only the top one. */
+const dialogStack: symbol[] = [];
+
 function useDismiss(onClose: () => void) {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const me = Symbol("dialog");
+    dialogStack.push(me);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && dialogStack.at(-1) === me) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
     window.addEventListener("keydown", onKey);
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
+      dialogStack.splice(dialogStack.indexOf(me), 1);
     };
   }, [onClose]);
 }

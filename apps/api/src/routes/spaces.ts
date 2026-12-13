@@ -6,16 +6,18 @@ import { requireAuth } from "../middleware/requireAuth.js";
 import { documentsRouter } from "./documents.js";
 import { chatRouter } from "./chat.js";
 import { matterRouter, partiesRouter, remindersRouter, tasksRouter } from "./matter.js";
-import { str } from "../lib/validate.js";
+import { NotFoundError, str } from "../lib/validate.js";
+import { resolveClientId } from "./clients.js";
 
 export const spacesRouter = Router();
 spacesRouter.use(requireAuth);
 
 spacesRouter.get("/", async (req, res) => {
+  const clientId = typeof req.query.clientId === "string" ? req.query.clientId : undefined;
   const spaces = await prisma.space.findMany({
-    where: { userId: req.session!.userId },
+    where: { userId: req.session!.userId, ...(clientId ? { clientId } : {}) },
     orderBy: { createdAt: "desc" },
-    include: { _count: { select: { messages: true } } },
+    include: { _count: { select: { messages: true } }, client: { select: { id: true, name: true, type: true } } },
   });
 
   // Count documents, not version rows: all versions of a document share a versionGroupId.
@@ -67,9 +69,18 @@ spacesRouter.post("/", async (req, res) => {
     return;
   }
   const matterNumber = typeof body.matterNumber === "string" ? str(body, "matterNumber", { max: 60 }) : null;
-  const clientName = typeof body.clientName === "string" ? str(body, "clientName", { max: 160 }) : null;
+  let clientId: string | null;
+  try {
+    clientId = (await resolveClientId(req.session!.userId, body.clientId)) ?? null;
+  } catch (err) {
+    if (err instanceof NotFoundError) {
+      res.status(404).json({ error: err.message });
+      return;
+    }
+    throw err;
+  }
   const space = await prisma.space.create({
-    data: { name, matterNumber, clientName, openedAt: new Date(), userId: req.session!.userId },
+    data: { name, matterNumber, clientId, openedAt: new Date(), userId: req.session!.userId },
   });
   res.status(201).json(space);
 });

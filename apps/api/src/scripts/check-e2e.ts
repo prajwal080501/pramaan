@@ -222,11 +222,31 @@ try {
     `split table: all ${pieces.length} pieces carry the caption and header row`
   );
 
-  // 11. Matter details, parties, reminders and tasks (a fresh space: the first one was deleted above).
+  // 11. Clients, then matter details, parties, reminders and tasks (a fresh space: the first one was deleted above).
+  const cApi = (path: string, method = "GET", body?: unknown, as = cookie) =>
+    fetch(`${API}/api/clients${path}`, {
+      method,
+      headers: { cookie: as, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  const sharma = await (await cApi("", "POST", { name: "R. Sharma", type: "individual", phone: "+91 98200 00000" })).json();
+  const acme = await (await cApi("", "POST", { name: "Acme Traders Pvt Ltd", type: "organisation", contactPerson: "Neha Kapoor" })).json();
+  const badClient = await cApi("", "POST", { name: "X", type: "robot" });
+  const renamed = await (await cApi(`/${acme.id}`, "PATCH", { email: "legal@acme.example" })).json();
+  check(
+    !!sharma.id && badClient.status === 400 && renamed.email === "legal@acme.example" && renamed.contactPerson === "Neha Kapoor",
+    "clients: create, validate type, update"
+  );
+  const found = await (await cApi("?q=neha")).json();
+  check(
+    found.clients.length === 1 && found.clients[0].id === acme.id,
+    `clients: search matches the contact person (got ${found.clients.length})`
+  );
+
   const created = await fetch(`${API}/api/spaces`, {
     method: "POST",
     headers: { cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ name: "Sharma v. Mehta", matterNumber: "2026/CIV/014", clientName: "R. Sharma" }),
+    body: JSON.stringify({ name: "Sharma v. Mehta", matterNumber: "2026/CIV/014", clientId: sharma.id }),
   }).then((r) => r.json());
   const mApi = (path: string, method = "GET", body?: unknown, as = cookie, spaceId = created.id) =>
     fetch(`${API}/api/spaces/${spaceId}${path}`, {
@@ -237,7 +257,8 @@ try {
 
   const matter = await (await mApi("/matter", "PATCH", { court: "Bombay High Court", caseNumber: "CS 123/2026", status: "on_hold" })).json();
   check(
-    matter.matterNumber === "2026/CIV/014" && matter.court === "Bombay High Court" && matter.status === "on_hold",
+    matter.matterNumber === "2026/CIV/014" && matter.client?.id === sharma.id &&
+      matter.court === "Bombay High Court" && matter.status === "on_hold",
     "matter details: create with number/client, then update court and status"
   );
   check((await mApi("/matter", "PATCH", { status: "archived" })).status === 400, "matter: unknown status is rejected (400)");
@@ -258,6 +279,30 @@ try {
     (await mApi(`/parties/${party.id}`, "DELETE", undefined, intruderCookie, intruderSpace.id)).status,
   ];
   check(statuses.every((s) => s === 404), `matter data of another user is 404 (got ${statuses.join(",")})`);
+
+  // Clients are private too, and another user's client can't be attached to your own matter.
+  const clientStatuses = [
+    (await cApi(`/${sharma.id}`, "GET", undefined, intruderCookie)).status,
+    (await cApi(`/${sharma.id}`, "PATCH", { name: "Hacked" }, intruderCookie)).status,
+    (await cApi(`/${sharma.id}`, "DELETE", undefined, intruderCookie)).status,
+  ];
+  const intruderList = await (await cApi("", "GET", undefined, intruderCookie)).json();
+  check(
+    clientStatuses.every((s) => s === 404) && intruderList.clients.length === 0,
+    `another user's client is 404 and not listed (got ${clientStatuses.join(",")})`
+  );
+  const stealCreate = await fetch(`${API}/api/spaces`, {
+    method: "POST",
+    headers: { cookie: intruderCookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Stolen", clientId: sharma.id }),
+  });
+  const stealPatch = await mApi("/matter", "PATCH", { clientId: sharma.id }, intruderCookie, intruderSpace.id);
+  const intruderSpaceAfter = await p.space.findUnique({ where: { id: intruderSpace.id } });
+  check(
+    stealCreate.status === 404 && stealPatch.status === 404 && intruderSpaceAfter?.clientId === null &&
+      (await p.space.count({ where: { clientId: sharma.id } })) === 1,
+    `another user's client can't be attached at create or edit (got ${stealCreate.status}, ${stealPatch.status})`
+  );
 
   // Reminders: alert rows, the scheduler sends once, completing stops alerts.
   const dueSoon = new Date(Date.now() + 2 * 60_000);
@@ -373,6 +418,22 @@ try {
   });
   await indexDocument(v2Lease.id, "Lease2.pdf", lease);
   check((await p.party.findUnique({ where: { id: meera.id } })) === null, "activating a new version drops the old version's suggestions");
+
+  // Client profile lists its matters and open reminders; deleting the client keeps the matter.
+  const profile = await (await cApi(`/${sharma.id}`)).json();
+  check(
+    profile.matters.length === 1 && profile.matters[0].id === created.id &&
+      profile.reminders.some((r: { id: string }) => r.id === later.id),
+    "client profile lists its matter and that matter's reminders"
+  );
+  const sharmaRow = await (await cApi("?q=sharma")).json();
+  check(sharmaRow.clients[0]?.matters === 1, `client list counts matters (got ${sharmaRow.clients[0]?.matters})`);
+  const delClient = await (await cApi(`/${sharma.id}`, "DELETE")).json();
+  const orphan = await p.space.findUnique({ where: { id: created.id } });
+  check(
+    delClient.unlinkedMatters === 1 && orphan !== null && orphan.clientId === null,
+    "deleting a client unlinks its matter and keeps it"
+  );
 
   await p.user.delete({ where: { id: intruder.id } });
 } finally {

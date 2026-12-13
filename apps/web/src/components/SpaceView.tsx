@@ -18,7 +18,7 @@ interface SpaceSummary {
   id: string;
   name: string;
   matterNumber: string | null;
-  clientName: string | null;
+  client: { id: string; name: string } | null;
   overdueReminders: number;
 }
 
@@ -132,11 +132,11 @@ function SpaceHeader({
   loading,
   children,
 }: {
-  space: { name: string; matterNumber: string | null; clientName: string | null } | null;
+  space: { name: string; matterNumber: string | null; client: { id: string; name: string } | null } | null;
   loading: boolean;
   children?: React.ReactNode;
 }) {
-  const subtitle = space ? [space.matterNumber, space.clientName].filter(Boolean).join(" · ") : "";
+  const subtitle = space?.matterNumber ?? "";
   return (
     <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -150,7 +150,17 @@ function SpaceHeader({
         {!loading && space ? (
           <>
             <h1 className="animate-fade-in truncate text-[28px] font-bold leading-tight tracking-tight text-label">{space.name}</h1>
-            {subtitle && <p className="truncate text-[15px] text-label-2">{subtitle}</p>}
+            {(subtitle || space.client) && (
+              <p className="truncate text-[15px] text-label-2">
+                {subtitle}
+                {subtitle && space.client && " · "}
+                {space.client && (
+                  <Link href={`/clients/${space.client.id}`} className="text-brand-600 hover:text-brand-800">
+                    {space.client.name}
+                  </Link>
+                )}
+              </p>
+            )}
           </>
         ) : (
           <div className="skeleton my-1.5 h-7 w-48" />

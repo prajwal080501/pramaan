@@ -1,7 +1,8 @@
 import { Router, type Request, type Response, type NextFunction, type RequestHandler } from "express";
 import { prisma } from "../lib/prisma.js";
 import { ALL_DAY_HOUR, REMINDER_KINDS, isYmd, syncAlerts, zonedTime } from "../lib/reminders.js";
-import { ValidationError, bool, date, defined, email, offsets, oneOf, phone, str } from "../lib/validate.js";
+import { NotFoundError, ValidationError, bool, date, defined, email, offsets, oneOf, phone, str } from "../lib/validate.js";
+import { resolveClientId } from "./clients.js";
 
 /**
  * Matter management inside a space: details, parties, reminders and tasks.
@@ -20,6 +21,7 @@ const h =
       await fn(req, res);
     } catch (err) {
       if (err instanceof ValidationError) res.status(400).json({ error: err.message });
+      else if (err instanceof NotFoundError) res.status(404).json({ error: err.message });
       else next(err);
     }
   };
@@ -48,7 +50,8 @@ const matterSelect = {
   name: true,
   createdAt: true,
   matterNumber: true,
-  clientName: true,
+  clientId: true,
+  client: { select: { id: true, name: true, type: true } },
   practiceArea: true,
   status: true,
   openedAt: true,
@@ -72,7 +75,7 @@ matterRouter.patch(
     const data = defined({
       name: str(b, "name", { max: 120 }) ?? undefined, // name can be changed, never cleared
       matterNumber: str(b, "matterNumber", { max: 60 }),
-      clientName: str(b, "clientName", { max: 160 }),
+      clientId: await resolveClientId(req.session!.userId, b.clientId),
       practiceArea: str(b, "practiceArea", { max: 80 }),
       status: oneOf(b, "status", MATTER_STATUSES),
       openedAt: date(b, "openedAt"),

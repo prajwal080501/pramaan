@@ -2,17 +2,21 @@
 
 import { useState } from "react";
 import { Modal, ModalHeader, Spinner, btnPrimary, btnSecondary, inputClass } from "./ui";
+import ClientPicker from "./ClientPicker";
+import type { ClientRef } from "@/lib/matter";
 
 export default function CreateSpaceModal({
   onClose,
   onCreated,
+  initialClient = null,
 }: {
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (space: { id: string }) => void;
+  initialClient?: ClientRef | null;
 }) {
   const [name, setName] = useState("");
   const [matterNumber, setMatterNumber] = useState("");
-  const [clientName, setClientName] = useState("");
+  const [client, setClient] = useState<ClientRef | null>(initialClient);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -25,7 +29,7 @@ export default function CreateSpaceModal({
       const res = await fetch("/api/spaces", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, matterNumber, clientName }),
+        body: JSON.stringify({ name, matterNumber, clientId: client?.id ?? null }),
       });
 
       if (!res.ok) {
@@ -34,7 +38,7 @@ export default function CreateSpaceModal({
         return;
       }
 
-      onCreated();
+      onCreated(await res.json());
     } catch {
       setError("Something went wrong");
     } finally {
@@ -64,34 +68,21 @@ export default function CreateSpaceModal({
           className={inputClass}
           placeholder="e.g. Sharma v. Mehta"
         />
-        <div className="mt-4 grid grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="matterNumber" className="mb-1.5 block px-1 text-[13px] font-medium text-label-2">
-              Matter no. <span className="font-normal text-label-3">(optional)</span>
-            </label>
-            <input
-              id="matterNumber"
-              value={matterNumber}
-              onChange={(e) => setMatterNumber(e.target.value)}
-              className={inputClass}
-              placeholder="2026/CIV/014"
-              maxLength={60}
-            />
-          </div>
-          <div>
-            <label htmlFor="clientName" className="mb-1.5 block px-1 text-[13px] font-medium text-label-2">
-              Client <span className="font-normal text-label-3">(optional)</span>
-            </label>
-            <input
-              id="clientName"
-              value={clientName}
-              onChange={(e) => setClientName(e.target.value)}
-              className={inputClass}
-              placeholder="Client name"
-              maxLength={160}
-            />
-          </div>
-        </div>
+        <label htmlFor="client" className="mb-1.5 mt-4 block px-1 text-[13px] font-medium text-label-2">
+          Client <span className="font-normal text-label-3">(optional)</span>
+        </label>
+        <ClientPicker id="client" value={client} onChange={setClient} />
+        <label htmlFor="matterNumber" className="mb-1.5 mt-4 block px-1 text-[13px] font-medium text-label-2">
+          Matter no. <span className="font-normal text-label-3">(optional)</span>
+        </label>
+        <input
+          id="matterNumber"
+          value={matterNumber}
+          onChange={(e) => setMatterNumber(e.target.value)}
+          className={inputClass}
+          placeholder="e.g. 2026/CIV/014"
+          maxLength={60}
+        />
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" onClick={onClose} className={btnSecondary}>
             Cancel

@@ -17,6 +17,29 @@ model User {
   timezone       String  @default("Asia/Kolkata")
   emailReminders Boolean @default(true)
   spaces       Space[]
+  clients      Client[]
+}
+
+/// A client of the user (a person or an organisation). Matters link to it with Space.clientId.
+/// Deleting a client unlinks its matters; it never deletes them.
+model Client {
+  id            String   @id @default(cuid())
+  userId        String
+  type          String   @default("individual") // individual | organisation
+  name          String
+  contactPerson String?
+  email         String?
+  phone         String?
+  address       String?
+  /// PAN / GSTIN / other ID
+  taxId         String?
+  notes         String?  @db.Text
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  spaces        Space[]
+
+  @@index([userId, name])
 }
 
 /// A space is a legal matter: documents + chat, plus the matter's details, parties,
@@ -27,7 +50,7 @@ model Space {
   userId    String
   createdAt DateTime      @default(now())
   matterNumber String?
-  clientName   String?
+  clientId     String?
   practiceArea String?
   status       String    @default("open") // open | on_hold | closed
   openedAt     DateTime?
@@ -36,11 +59,14 @@ model Space {
   caseNumber   String?
   judge        String?
   user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client    Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
   documents Document[]
   messages  ChatMessage[]
   parties   Party[]
   reminders Reminder[]
   tasks     Task[]
+
+  @@index([clientId])
 }
 
 /// Someone involved in a matter. Rows with status "suggested" were found in a document at
