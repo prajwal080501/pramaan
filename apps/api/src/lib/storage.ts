@@ -30,6 +30,9 @@ export async function putFile(key: string, data: Buffer, contentType = "applicat
     await put(key, data, { access: "private", contentType, addRandomSuffix: false });
     return;
   }
+  if (process.env.VERCEL) {
+    throw new Error("BLOB_READ_WRITE_TOKEN is not set: connect a Blob store to the API project and redeploy.");
+  }
   const file = localPath(key);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, data);
