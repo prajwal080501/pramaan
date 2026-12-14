@@ -15,7 +15,8 @@
     "check:e2e": "tsx --env-file=../../.env src/scripts/check-e2e.ts",
     "eval:pdfs": "tsx --env-file=../../.env src/scripts/eval-pdfs.ts",
     "db:generate": "prisma generate",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "compare:parse": "tsx --env-file=../../.env src/scripts/compare-parse.ts"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
@@ -28,7 +29,8 @@
     "express": "^5.1.0",
     "jose": "^6.3.1",
     "multer": "^2.0.2",
-    "pdfkit": "^0.21.0"
+    "pdfkit": "^0.21.0",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",

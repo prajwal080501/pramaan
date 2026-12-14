@@ -15,6 +15,8 @@ export const pageMarker = (page: number) => `<!-- page: ${page} -->`;
 
 export interface ParseReceipt {
   markdown: string;
+  /** Markdown per page number, as LlamaParse returned it. */
+  pages: Map<number, string>;
   /** LlamaCloud ids of the uploaded file and parse job, and whether both were deleted there. */
   remote: { fileId: string; jobId: string | null; deleted: boolean };
 }
@@ -25,7 +27,7 @@ export interface ParseReceipt {
  * finishes, whether it succeeded or not. Our own database is then the only place the content lives,
  * so deleting a document in the app really deletes it.
  */
-export async function parseAndForget(buffer: Buffer, fileName: string): Promise<ParseReceipt> {
+export async function parseAndForget(buffer: Buffer, fileName: string, targetPages?: string): Promise<ParseReceipt> {
   const uploaded = await client.files.create({
     file: await toFile(buffer, fileName, { type: "application/pdf" }),
     purpose: "parse",
@@ -38,21 +40,25 @@ export async function parseAndForget(buffer: Buffer, fileName: string): Promise<
       version: "latest",
       file_id: uploaded.id,
       expand: ["markdown"],
+      // Only these pages (1-based, e.g. "2,5-7") are parsed and billed.
+      ...(targetPages ? { page_ranges: { target_pages: targetPages } } : {}),
     });
     jobId = result.job.id;
 
     // Pages are separated by explicit page markers (not "---", which is also a markdown rule).
     // Pages that failed to parse carry an `error` instead of `markdown`: log, don't drop silently.
+    const pages = new Map<number, string>();
     const markdown = (result.markdown?.pages ?? [])
       .map((p) => {
         if (!p.success) {
           console.warn(`LlamaParse failed on page ${p.page_number} of ${fileName}: ${p.error}`);
         }
+        pages.set(p.page_number, p.success ? p.markdown : "");
         return `${pageMarker(p.page_number)}\n\n${p.success ? p.markdown : ""}`;
       })
       .join("\n\n");
 
-    return { markdown, remote: { fileId: uploaded.id, jobId, deleted: await deleteRemote(uploaded.id, jobId) } };
+    return { markdown, pages, remote: { fileId: uploaded.id, jobId, deleted: await deleteRemote(uploaded.id, jobId) } };
   } catch (err) {
     await deleteRemote(uploaded.id, jobId);
     throw err;
@@ -71,7 +77,4 @@ async function deleteRemote(fileId: string, jobId: string | null): Promise<boole
   return failures.length === 0;
 }
 
-/** Parse a PDF into markdown with page markers. */
-export async function parsePdf(buffer: Buffer, fileName: string): Promise<string> {
-  return (await parseAndForget(buffer, fileName)).markdown;
-}
+export const llamaParseConfigured = () => !!process.env.LLAMA_CLOUD_API_KEY;

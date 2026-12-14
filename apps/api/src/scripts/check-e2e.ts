@@ -28,6 +28,8 @@ import { receivablesSummary } from "../lib/billing/insight.js";
 import { markReadyFollowUps } from "../lib/billing/followups.js";
 import { createFirmFor, todayIn } from "../lib/access.js";
 import { decryptSecret, encryptSecret } from "../lib/billing/secrets.js";
+import PDFDocument from "pdfkit";
+import { parsePdfWithReport } from "../parser/index.js";
 import { parseCapture, addDays } from "../lib/diary/parse.js";
 import { runMorningBriefs } from "../lib/diary/brief.js";
 import { retryPendingDocuments } from "../ingest/pipeline.js";
@@ -1025,6 +1027,40 @@ try {
   check(
     foreignBlob.status === 404 && tokenDirect.status === 400,
     "a registered upload must come from this matter's own folder; client upload tokens only exist in Blob mode"
+  );
+
+  // Hybrid parsing: digital pages come from the PDF's text layer (no LlamaParse); an image-only
+  // page needs OCR, and with OCR off a scan-only PDF fails with a clear message.
+  const makePdf = (build: (d: InstanceType<typeof PDFDocument>) => void) =>
+    new Promise<Buffer>((resolve) => {
+      const d = new PDFDocument({ size: "A4" });
+      const parts: Buffer[] = [];
+      d.on("data", (b: Buffer) => parts.push(b));
+      d.on("end", () => resolve(Buffer.concat(parts)));
+      build(d);
+      d.end();
+    });
+  const dot = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==", "base64");
+  const digital = await makePdf((d) => {
+    d.text("The rent is Rs. 25,000 per month, payable before the 5th.");
+    d.addPage();
+    d.text("The licence period is eleven months from 1 January 2027.");
+  });
+  const scanned = await makePdf((d) => d.image(dot, 0, 0, { width: 595, height: 842 }));
+  const parsedDigital = await parsePdfWithReport(digital, "digital.pdf", "local");
+  let scanError = "";
+  try {
+    await parsePdfWithReport(scanned, "scan.pdf", "local");
+  } catch (e) {
+    scanError = e instanceof Error ? e.message : String(e);
+  }
+  check(
+    parsedDigital.report.textPages === 2 &&
+      parsedDigital.report.ocrPages.length === 0 &&
+      /<!-- page: 2 -->[\s\S]*eleven months/.test(parsedDigital.markdown) &&
+      parsedDigital.markdown.includes("Rs. 25,000") &&
+      scanError.includes("scanned"),
+    "digital PDFs are read from their text layer with page markers; a scan-only PDF needs OCR and says so when it's off"
   );
 
   // Mobile: signup hands back a Bearer token; uploads ask for a target (multipart here, no Blob).

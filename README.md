@@ -4,7 +4,7 @@
 
 Sign up, create a space, upload PDFs, and ask questions in plain language. Every answer cites the page it came from, and the app says "not found" rather than guess.
 
-TypeScript throughout: Next.js 16 + Tailwind (`apps/web`), Express 5 (`apps/api`), Postgres 16 with pgvector. The RAG pipeline is built from scratch: no LangChain, LlamaIndex query engine or chat-with-docs template. External services are LlamaParse (PDF → Markdown) and Gemini (embeddings and answers).
+TypeScript throughout: Next.js 16 + Tailwind (`apps/web`), Express 5 (`apps/api`), Postgres 16 with pgvector. The RAG pipeline is built from scratch: no LangChain, LlamaIndex query engine or chat-with-docs template. External services are LlamaParse (OCR for scanned pages only) and Gemini (embeddings and answers).
 
 ## Run it
 
@@ -83,7 +83,7 @@ The release build is kept small: ARM only (64- and 32-bit, for budget phones run
 ## How it works
 
 ```
-Upload ─► LlamaParse ─► clean ─► chunk ─► embed ─────────────► Postgres (pgvector + full-text)
+Upload ─► text layer (LlamaParse for scanned pages) ─► clean ─► chunk ─► embed ─────────────► Postgres (pgvector + full-text)
  (PDF)    (Markdown,    (tables,  (sections,  (gemini-embedding-001,
            pages)        headers)  ≤2000 chars, 3072 dims)
                                    key-values)  └─► summary + questions (1 small Gemini call)
@@ -159,7 +159,7 @@ The two lists are merged with Reciprocal Rank Fusion, and up to 6 chunks (12k ch
 - **Versions are rows, not overwrites.** Keeping each upload as a row lets the old version keep answering while the new one processes. It also allows history, and lets old answers say "this came from v1". Superseded versions keep their file and parse output for history but have no chunks, so they can't be retrieved. An advisory lock per document handles two versions finishing out of order (v3 finishing after v4 does not replace v4).
 - **Citation status is computed when history is read, not stored.** "Current / replaced / deleted" stays correct no matter what happens after the answer was given.
 - **Deletion redacts answers instead of deleting conversations.** The question stays, so the thread still makes sense. The answer is replaced with "removed because a document it was based on has been deleted". Answers built on other documents are untouched.
-- **LlamaParse over local parsing.** Open-source PDF-to-text tools flatten tables and interleave two-column text. Parsing a page costs money, so the parse output is stored and reused for reindexing. The `cost_effective` tier is the default and is configurable.
+- **Text layer first, LlamaParse only for scans.** Most legal PDFs (e-filed pleadings, typed orders, agreements) carry their own text, which `unpdf` reads for free on the server: on the sample set it matched 99.6% of LlamaParse's words. Pages with no text, garbled text (fonts without a Unicode map) or a scan under a stamp line go to LlamaParse, and only those pages are billed (`target_pages`). The trade-off: tables in digital PDFs come out as spaced text rather than Markdown tables. `PARSER_MODE=llamaparse` restores full LlamaParse; `PARSER_MODE=local` never calls it. Parse output is stored and reused for reindexing. `npm run compare:parse -w apps/api` compares the two on your own documents for free.
 - **pgvector over a separate vector DB.** One database means version switches and deletions are transactional across documents, chunks and embeddings. That makes the version-switch and deletion guarantees much easier to keep.
 - **Next.js proxies `/api/*` to Express**, so the auth cookie stays same-origin and the browser never talks to the API directly.
 

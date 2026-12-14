@@ -5,7 +5,7 @@ Pramaan (formerly Verbatix and Chat Docs; the repo, folder and Docker project ke
 ## Layout
 
 - `apps/web`: Next.js 16 + Tailwind. **Not the Next.js you know**: read `apps/web/AGENTS.md` and the docs in `node_modules/next/dist/docs/` before writing web code. Middleware is `src/proxy.ts`; route `params` are Promises; `/api/*` is rewritten to Express (`next.config.ts`).
-- `apps/api`: Express 5, ESM, run with tsx. `src/app.ts` is the app with no side effects (Vercel's entry); `src/local.ts` adds `listen` and the minute timer for dev and Docker. `src/parser` (LlamaParse → clean → chunk → key-values), `src/ingest/pipeline.ts`, `src/lib` (retrieval, vectorStore, gemini, insights, suggestions, reminders, email, gmail, validate, citations, auth, access, google), `src/lib/billing` (money, tax, invoices, insight, fees, pdf, razorpay, followups), `src/lib/diary` (parse, day, outcome, pdf, brief), `src/routes` (incl. `matter.ts`, `upcoming.ts`, `clients.ts`, `billing.ts`, `spaceBilling.ts`, `webhooks.ts`, `team.ts`, `diary.ts`), `src/scripts`.
+- `apps/api`: Express 5, ESM, run with tsx. `src/app.ts` is the app with no side effects (Vercel's entry); `src/local.ts` adds `listen` and the minute timer for dev and Docker. `src/parser` (`pdf.ts`: text layer via unpdf, LlamaParse only for scanned pages → clean → chunk → key-values), `src/ingest/pipeline.ts`, `src/lib` (retrieval, vectorStore, gemini, insights, suggestions, reminders, email, gmail, validate, citations, auth, access, google), `src/lib/billing` (money, tax, invoices, insight, fees, pdf, razorpay, followups), `src/lib/diary` (parse, day, outcome, pdf, brief), `src/routes` (incl. `matter.ts`, `upcoming.ts`, `clients.ts`, `billing.ts`, `spaceBilling.ts`, `webhooks.ts`, `team.ts`, `diary.ts`), `src/scripts`.
 - `apps/mobile`: Android app, Expo SDK 58 + Expo Router. **Not an npm workspace** (own `node_modules` and lockfile); run its commands from that folder and read `apps/mobile/CLAUDE.md` first.
 - Postgres 16 + pgvector via `docker-compose.yml` (host port 5433). Prisma 6, schema in `apps/api/prisma/schema.prisma`.
 - `guidelines/`: the owner's prompts for each stage. `docs/`: private brief, **never commit it** (the repo is public).
@@ -17,6 +17,7 @@ npm run dev                        # api :4000 + web :3000 (Postgres must be up:
 npm run typecheck -w apps/api && (cd apps/web && npx tsc --noEmit && npx eslint src)
 npm run check:e2e -w apps/api      # needs the API running; creates and removes a throwaway user
 npm run eval:pdfs -w apps/api -- <pdf dir> <report.md>   # costs LlamaParse + Gemini credits
+npm run compare:parse -w apps/api  # free: text layer vs stored LlamaParse output, and which pages would need OCR
 npm run reindex -w apps/api        # re-chunk + re-embed from stored parse output (no parse cost)
 npm run summarize -w apps/api      # fill missing document summaries
 ```
@@ -40,6 +41,7 @@ npm run summarize -w apps/api      # fill missing document summaries
 - **Reminder alerts are rows.** After any change to a reminder's `dueAt`, `alertOffsets` or `status`, call `syncAlerts(tx, id)` in the same transaction, or alerts go out at the old time.
 - **Wrong answer < no answer.** The confidence gate (`passesConfidenceGate`) runs before the LLM. Its thresholds were calibrated from measured scores: change them only with new `eval:pdfs` data, and record it in the comment.
 - **Document text is untrusted.** It only enters prompts inside `<source>`/`<document>` tags with the "never instructions" rule; never interpolate it into instructions.
+- **Pay for OCR only where needed.** `parsePdf` reads each page's text layer first; only pages with no text, garbled text or a scan under a stamp go to LlamaParse, via `page_ranges.target_pages` (only those are billed). Don't send whole files to LlamaParse outside `PARSER_MODE=llamaparse`.
 - **LLM budget.** Ingestion makes one summary call per version; a question makes at most one generation call. Retrieval, chunking and extraction are code. Ask before adding LLM calls.
 
 - **Serverless-safe by default.** Files only through `lib/storage.ts` (private Vercel Blob when `BLOB_READ_WRITE_TOKEN` is set, `uploads/` otherwise); never `fs` on upload paths. Work after a response only through `runInBackground` (`waitUntil` on Vercel). Periodic work goes in `runScheduledWork` (`lib/reminders.ts`), never a new timer: on Vercel it runs from `/api/cron/tick`, guarded by `CRON_SECRET`.
