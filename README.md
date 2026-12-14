@@ -59,7 +59,10 @@ cd apps/mobile && npm install
 npx expo start                     # scan with Expo Go 58; uses the production API
 echo "EXPO_PUBLIC_API_URL=http://10.0.2.2:3000" > .env.local   # or point at local Docker from the emulator
 npm run build:apk                  # installable APK via EAS (needs an Expo account)
+npm run update:preview -- -m "Fix X"   # ship JS/asset changes over the air to installed preview APKs
 ```
+
+**Over-the-air updates (EAS Update).** JavaScript, styles and images ship without a new APK: `npm run update:preview -- -m "…"` (or `update:production` for Play Store builds). Installed apps check on launch and when they return to the foreground, download in the background, and show a "new version is ready · Restart" banner; Me → Check for updates does it by hand. The runtime version is the native fingerprint, so an update only reaches builds with the same native code: after adding a native module or changing native config in `app.json`, build a new APK first. `EXPO_PUBLIC_API_URL` for builds and updates comes from EAS environment variables (`eas env:list --environment preview`), not from local `.env` files.
 
 The release build is kept small: ARM only (64- and 32-bit, for budget phones running a 32-bit Android), R8 minification and resource shrinking (`expo-build-properties` in `app.json`). The app signs in with a Bearer token kept in the Android keystore (`expo-secure-store`); PDFs go from the phone to private Blob storage through a URL the API presigns for that matter's folder.
 

@@ -2,6 +2,7 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Loading } from "@/components/ui";
+import { UpdateBanner } from "@/components/UpdateBanner";
 import { SessionProvider, useSession } from "@/lib/session";
 import { c } from "@/lib/theme";
 
@@ -45,6 +46,7 @@ export default function Layout() {
       <StatusBar style="dark" />
       <SessionProvider>
         <Root />
+        <UpdateBanner />
       </SessionProvider>
     </SafeAreaProvider>
   );

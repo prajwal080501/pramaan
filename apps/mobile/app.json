@@ -69,6 +69,14 @@
         "projectId": "39925554-6321-416b-a647-4082a9937400"
       }
     },
-    "owner": "iamprajwalladkat"
+    "owner": "iamprajwalladkat",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/39925554-6321-416b-a647-4082a9937400",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    }
   }
 }

@@ -1,4 +1,6 @@
 import Constants from "expo-constants";
+import * as Updates from "expo-updates";
+import { fetchUpdateNow } from "@/components/UpdateBanner";
 import * as Linking from "expo-linking";
 import { useState } from "react";
 import { router } from "expo-router";
@@ -16,6 +18,22 @@ export default function Settings() {
   const { me, signOut, switchFirm, refresh } = useSession();
   const canTeam = useCan("team");
   const [error, setError] = useState("");
+  const [checking, setChecking] = useState(false);
+  async function checkUpdates() {
+    setChecking(true);
+    try {
+      if (await fetchUpdateNow()) {
+        Alert.alert("Update downloaded", "Restart now to use the latest version?", [
+          { text: "Later", style: "cancel" },
+          { text: "Restart", onPress: () => void Updates.reloadAsync() },
+        ]);
+      } else Alert.alert("You're up to date", Updates.isEnabled ? "This is the latest version." : "Updates are off in development builds.");
+    } catch {
+      Alert.alert("Couldn't check", "Check your connection and try again.");
+    } finally {
+      setChecking(false);
+    }
+  }
   const save = (body: Partial<{ emailReminders: boolean; morningBrief: boolean }>) =>
     api("/auth/me", { method: "PATCH", body })
       .then(refresh)
@@ -74,6 +92,11 @@ export default function Settings() {
           <Row icon="open_in_new" label="Open Pramaan on the web" divider onPress={() => Linking.openURL(WEB_URL)} />
         </Card>
 
+        <SectionTitle>App</SectionTitle>
+        <Card style={{ padding: 0 }}>
+          <Row icon="system_update" label={checking ? "Checking…" : "Check for updates"} onPress={() => void (checking ? null : checkUpdates())} />
+        </Card>
+
         <SectionTitle>Notifications</SectionTitle>
         <Card style={{ padding: 0 }}>
           <Toggle label="Email me reminders" value={me.emailReminders} onChange={(v) => save({ emailReminders: v })} />
@@ -100,7 +123,11 @@ export default function Settings() {
           />
         </Card>
 
-        <Text style={[type.small, { textAlign: "center", marginTop: 24, color: c.label3 }]}>Pramaan {Constants.expoConfig?.version}</Text>
+        <Text style={[type.small, { textAlign: "center", marginTop: 24, color: c.label3 }]}>
+          Pramaan {Constants.expoConfig?.version}
+          {Updates.createdAt && !Updates.isEmbeddedLaunch ? ` · update of ${Updates.createdAt.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}
+          {Updates.channel ? ` · ${Updates.channel}` : ""}
+        </Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -118,7 +145,7 @@ function Toggle({ label, hint, value, onChange, divider }: { label: string; hint
   );
 }
 
-function Row({ icon, label, onPress, danger, divider }: { icon: "open_in_new" | "logout" | "group" | "person_add"; label: string; onPress: () => void; danger?: boolean; divider?: boolean }) {
+function Row({ icon, label, onPress, danger, divider }: { icon: "open_in_new" | "logout" | "group" | "person_add" | "system_update"; label: string; onPress: () => void; danger?: boolean; divider?: boolean }) {
   return (
     <Pressable onPress={onPress} android_ripple={{ color: "rgba(0,113,227,0.08)" }} style={[s.row, divider && s.divider]}>
       <View style={[s.tile, danger && { backgroundColor: c.redSoft }]}>
