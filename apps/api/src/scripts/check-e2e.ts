@@ -14,7 +14,9 @@ import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { signGmailTicket, signToken, verifyGmailTicket } from "../lib/auth.js";
 import { indexDocument } from "../ingest/pipeline.js";
-import { hybridSearch } from "../lib/retrieval.js";
+import { hybridSearch, reciprocalRankFusion, selectContext } from "../lib/retrieval.js";
+import { answerCacheKey } from "../lib/answerCache.js";
+import { CHAT_MODEL } from "../lib/gemini.js";
 import { REDACTED_ANSWER } from "../lib/citations.js";
 import { chunkMarkdown } from "../parser/index.js";
 import { runDueAlerts } from "../lib/reminders.js";
@@ -237,6 +239,33 @@ try {
   check(byId.get(otherDoc.id)?.content === "Salary is 30,00,000 [S1].", "answer from another document is untouched");
   const leftovers = await p.chatMessage.count({ where: { spaceId: space.id, content: { contains: "20,00,000" } } });
   check(leftovers === 0, "no stored message still contains the deleted document's figures");
+
+  // 8b. Answer cache: the same standalone question over the same passages reuses the saved
+  // answer (no LLM call); deleting its document redacts it and clears the key.
+  const question = "What is the annual salary?";
+  const hits = await hybridSearch(space.id, question);
+  const chunkIds = selectContext(reciprocalRankFusion(hits.semantic, hits.keyword)).map((h) => h.id);
+  const planted = await p.chatMessage.create({
+    data: {
+      userId: user.id, spaceId: space.id, role: "assistant",
+      content: "CACHED: the salary is INR 30,00,000 [S1].",
+      citations: cite(docB.id), sourceDocumentIds: [docB.id],
+      cacheKey: answerCacheKey(space.id, question, chunkIds, CHAT_MODEL),
+    },
+  });
+  const ask = async (message: string) => {
+    const r = await api("/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message }) });
+    const body = await r.text();
+    const done = body.split("event: done\ndata: ")[1]?.split("\n")[0];
+    const text = [...body.matchAll(/event: token\ndata: (.*)/g)].map((m) => JSON.parse(m[1]).text).join("");
+    return { text, done: done ? (JSON.parse(done) as { cached?: boolean }) : null };
+  };
+  const repeated = await ask("  what is the ANNUAL salary ");
+  check(repeated.done?.cached === true && repeated.text === "CACHED: the salary is INR 30,00,000 [S1].", "a repeated question (any case or spacing) is answered from the cache, with no LLM call");
+  await api(`/documents/${docB.id}`, { method: "DELETE" });
+  const cachedLeft = await p.chatMessage.findMany({ where: { spaceId: space.id, content: { startsWith: "CACHED" } }, select: { id: true } });
+  const plantedNow = await p.chatMessage.findUniqueOrThrow({ where: { id: planted.id }, select: { cacheKey: true, content: true } });
+  check(cachedLeft.length === 0 && plantedNow.cacheKey === null && plantedNow.content === REDACTED_ANSWER, "deleting the document redacts cached answers and clears their keys");
 
   // 9. Deleting a space removes its uploaded files from disk.
   const dir = path.resolve(process.cwd(), "uploads", space.id);

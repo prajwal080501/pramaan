@@ -1,6 +1,7 @@
 import { Router, type Request } from "express";
 import { prisma } from "../lib/prisma.js";
-import { buildPrompt, streamChat, validateCitations, type SourceChunk } from "../lib/gemini.js";
+import { CHAT_MODEL, buildPrompt, streamChat, validateCitations, type SourceChunk } from "../lib/gemini.js";
+import { answerCacheKey, findCachedAnswer } from "../lib/answerCache.js";
 import {
   hybridSearch,
   reciprocalRankFusion,
@@ -185,6 +186,31 @@ chatRouter.post("/", async (req: Request<{ id: string }>, res) => {
       page: s.page,
     })));
 
+    // Answer cache: a standalone question over exactly these passages was answered before, so
+    // reuse that answer (no LLM call). `fresh: true` asks for a new one.
+    const cacheable = searchQuery === message && req.body?.fresh !== true;
+    const cacheKey = cacheable ? answerCacheKey(spaceId, message, sources.map((s) => s.chunkId), CHAT_MODEL) : null;
+    const cached = cacheKey ? await findCachedAnswer(spaceId, cacheKey) : null;
+    if (cached) {
+      for (const piece of cached.content.match(/[\s\S]{1,120}/g) ?? []) sendEvent("token", { text: piece });
+      const citations = parseStoredCitations(cached.citations);
+      const saved = await prisma.chatMessage.create({
+        data: {
+          role: "assistant",
+          content: cached.content,
+          citations: JSON.stringify(citations),
+          sourceDocumentIds: cached.sourceDocumentIds,
+          cacheKey,
+          spaceId,
+          userId,
+        },
+      });
+      console.log(`Answer cache hit in space ${spaceId}`);
+      sendEvent("done", { id: saved.id, citations, cached: true });
+      res.end();
+      return;
+    }
+
     // Build prompt — the original question; the LLM resolves follow-ups from the history
     const prompt = buildPrompt(message, sources, priorHistory);
 
@@ -220,6 +246,7 @@ chatRouter.post("/", async (req: Request<{ id: string }>, res) => {
         content: cleanedText,
         citations: JSON.stringify(citations),
         sourceDocumentIds: [...new Set(sources.map((s) => s.documentId))],
+        cacheKey,
         spaceId,
         userId,
       },

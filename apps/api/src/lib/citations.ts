@@ -50,7 +50,7 @@ export async function redactAnswersUsing(
   if (affected.length) {
     await tx.chatMessage.updateMany({
       where: { id: { in: affected } },
-      data: { content: REDACTED_ANSWER, citations: "[]", sourceDocumentIds: [] },
+      data: { content: REDACTED_ANSWER, citations: "[]", sourceDocumentIds: [], cacheKey: null },
     });
   }
   return affected.length;

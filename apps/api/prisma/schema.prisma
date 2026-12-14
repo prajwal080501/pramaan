@@ -342,6 +342,9 @@ model ChatMessage {
   /// Every document (version) whose text was sent to the LLM for this answer, cited or not.
   /// Deleting any of them redacts the answer, since it may contain their content.
   sourceDocumentIds String[] @default([])
+  /// Answer-cache key (lib/answerCache.ts): question + the exact passages sent + model. Set only
+  /// on standalone questions; cleared when the answer is redacted.
+  cacheKey          String?
   spaceId           String
   /// Each person has their own thread in a matter.
   userId            String?
@@ -351,6 +354,7 @@ model ChatMessage {
 
   @@index([spaceId, userId, createdAt])
   @@index([sourceDocumentIds], type: Gin)
+  @@index([spaceId, cacheKey])
 }
 
 /**
