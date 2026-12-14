@@ -300,9 +300,12 @@ model Document {
   supersededAt       DateTime?
   /// sha256 of the uploaded file, used to skip re-uploads of an identical version.
   contentHash        String?
-  /// Written once at ingestion by one small LLM call (lib/insights.ts); null if it failed.
+  /// Written once per version by one small LLM call (lib/insights.ts): lazily, the first time
+  /// someone opens the document (lib/lazyInsights.ts), or at ingestion with INSIGHTS_MODE=eager.
   summary            String?   @db.Text
   suggestedQuestions String[]  @default([])
+  /// When a lazy summary call was claimed, so two openers don't both pay for it.
+  insightsAt         DateTime?
   space              Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   chunks             Chunk[]
 

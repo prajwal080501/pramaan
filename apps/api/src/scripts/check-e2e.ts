@@ -105,10 +105,21 @@ try {
   const v1 = await createVersion(1);
   await indexDocument(v1.id, NAME, contract("10,00,000"));
   check((await salariesFound()) === "10,00,000", "v1 indexed: answers come from v1");
+  // Lazy summary: none at indexing; the first open writes it once (a second, simultaneous open
+  // doesn't pay again) and it is saved on the version.
+  const [unsummarized] = await (await api("/documents")).json();
+  const [open1, open2] = await Promise.all([
+    api(`/documents/${v1.id}/summary`).then((r) => r.json()),
+    new Promise((r) => setTimeout(r, 50)).then(() => api(`/documents/${v1.id}/summary`).then((r) => r.json())),
+  ]);
   const [listed] = await (await api("/documents")).json();
+  const reopened = await (await api(`/documents/${v1.id}/summary`)).json();
   check(
-    typeof listed.summary === "string" && listed.summary.length > 20 && listed.suggestedQuestions.length > 0,
-    `v1 has a summary and ${listed.suggestedQuestions.length} suggested question(s)`
+    unsummarized.summary === null &&
+      [open1.status, open2.status].sort().join(",") === "generating,ready" &&
+      typeof listed.summary === "string" && listed.summary.length > 20 && listed.suggestedQuestions.length > 0 &&
+      reopened.status === "ready" && reopened.summary === listed.summary,
+    `no summary until opened; the first open writes it once and it is saved (${listed.suggestedQuestions.length} suggested question(s))`
   );
   console.log(`      summary: ${listed.summary}\n      questions: ${JSON.stringify(listed.suggestedQuestions)}`);
 

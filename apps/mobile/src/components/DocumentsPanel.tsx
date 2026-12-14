@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { api } from "@/lib/api";
 import { useCan } from "@/lib/session";
-import { c, radius, type } from "@/lib/theme";
+import { c, radius, shadow, type } from "@/lib/theme";
 import type { DocumentRow, ParseStatus } from "@/lib/types";
 import { pickPdfs, uploadPdf } from "@/lib/upload";
-import { Button, Chip, Empty, ErrorText, Icon, Loading } from "./ui";
+import { DocumentSummary } from "./DocumentSummary";
+import { Button, Chip, Empty, ErrorText, Icon, Loading, Pressy } from "./ui";
 
 const WORKING: ParseStatus[] = ["pending", "parsing", "chunking"];
 const STATUS_LABEL: Record<ParseStatus, string> = {
@@ -23,6 +24,12 @@ export function DocumentsPanel({ spaceId, onAsk }: { spaceId: string; onAsk: (q:
   const [uploading, setUploading] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [version, setVersion] = useState(0);
+  const [open, setOpen] = useState<DocumentRow | null>(null);
+  const onSummary = useCallback(
+    (docId: string, summary: string, suggestedQuestions: string[]) =>
+      setDocs((prev) => prev?.map((d) => (d.id === docId ? { ...d, summary, suggestedQuestions } : d)) ?? prev),
+    []
+  );
 
   useEffect(() => {
     let ignore = false;
@@ -63,6 +70,7 @@ export function DocumentsPanel({ spaceId, onAsk }: { spaceId: string; onAsk: (q:
   if (!docs && !error) return <Loading />;
 
   return (
+    <>
     <FlatList
       data={docs ?? []}
       keyExtractor={(d) => d.id}
@@ -96,7 +104,7 @@ export function DocumentsPanel({ spaceId, onAsk }: { spaceId: string; onAsk: (q:
         const status = d.pending ? d.pending.parseStatus : d.parseStatus;
         const failed = d.parseStatus === "failed" || d.pending?.parseStatus === "failed";
         return (
-          <View style={s.card}>
+          <Pressy style={s.card} scaleTo={0.98} haptic="select" disabled={d.parseStatus !== "done"} onPress={() => setOpen(d)} accessibilityRole="button" accessibilityHint="Shows a short summary and opens the PDF">
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <Icon name="picture_as_pdf" color={failed ? c.red : c.brand} />
               <View style={{ flex: 1 }}>
@@ -115,9 +123,14 @@ export function DocumentsPanel({ spaceId, onAsk }: { spaceId: string; onAsk: (q:
             </View>
             {failed ? <Text style={[type.small, { color: c.red }]}>{d.pending?.parseError ?? d.parseError ?? "Could not process this file."}</Text> : null}
             {d.summary ? (
-              <Text style={type.small} numberOfLines={4}>
+              <Text style={type.small} numberOfLines={3}>
                 {d.summary}
               </Text>
+            ) : d.parseStatus === "done" ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Icon name="auto_awesome" size={15} color={c.brand} />
+                <Text style={{ color: c.brand, fontSize: 13, fontWeight: "600" }}>Tap for a short summary</Text>
+              </View>
             ) : null}
             {d.parseStatus === "done" && d.suggestedQuestions?.length ? (
               <View style={{ gap: 6 }}>
@@ -128,14 +141,16 @@ export function DocumentsPanel({ spaceId, onAsk }: { spaceId: string; onAsk: (q:
                 ))}
               </View>
             ) : null}
-          </View>
+          </Pressy>
         );
       }}
     />
+    <DocumentSummary spaceId={spaceId} doc={open} onClose={() => setOpen(null)} onAsk={onAsk} onSummary={onSummary} />
+    </>
   );
 }
 
 const s = StyleSheet.create({
-  card: { backgroundColor: c.card, borderRadius: radius.lg, padding: 16, gap: 10 },
+  card: { backgroundColor: c.card, borderRadius: radius.lg, padding: 16, gap: 10, boxShadow: shadow.card },
   suggest: { color: c.brand, backgroundColor: c.brandSoft, paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.sm, fontSize: 14, overflow: "hidden" },
 });

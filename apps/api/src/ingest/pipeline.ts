@@ -48,11 +48,14 @@ export async function indexDocument(documentId: string, docName: string, markdow
     select: { summary: true },
   });
 
-  // The summary call runs alongside embedding, so it adds no wait. Once per version: a reindex
-  // keeps the existing summary. A failed summary never fails ingestion.
+  // Summary, questions, parties and dates: one call per version. By default it waits until someone
+  // opens the document (lazyInsights.ts), so files nobody reads cost nothing; INSIGHTS_MODE=eager
+  // runs it here, alongside embedding. A reindex keeps the existing summary. A failed summary never
+  // fails ingestion.
+  const eager = process.env.INSIGHTS_MODE === "eager";
   const [embeddings, insights] = await Promise.all([
     chunks.length ? embedTexts(chunks.map((c) => embeddingText(docName, c)), docName) : [],
-    summary || !chunks.length
+    !eager || summary || !chunks.length
       ? null
       : generateInsights(docName, chunks).catch((err) => {
           console.warn(`Summary failed for ${docName}:`, err instanceof Error ? err.message : err);

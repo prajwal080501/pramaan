@@ -10,6 +10,7 @@ import { runInBackground } from "../lib/background.js";
 import { ingestDocument } from "../ingest/pipeline.js";
 import { redactAnswersUsing } from "../lib/citations.js";
 import { clearSuggestionsFrom } from "../lib/suggestions.js";
+import { ensureSummary } from "../lib/lazyInsights.js";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
@@ -315,6 +316,19 @@ documentsRouter.post("/", upload.single("file"), async (req: Request<{ id: strin
 });
 
 /** Version history of the document that `docId` belongs to, newest first. */
+/**
+ * The document's short summary, written the first time anyone opens it and saved on that version.
+ * "generating" means another request is writing it: ask again in a few seconds.
+ */
+documentsRouter.get("/:docId/summary", async (req: Request<DocParams>, res) => {
+  const state = await ensureSummary(req.params.id, req.params.docId);
+  if (!state) {
+    res.status(404).json({ error: "Document not found" });
+    return;
+  }
+  res.json(state);
+});
+
 documentsRouter.get("/:docId/versions", async (req: Request<DocParams>, res) => {
   const doc = await prisma.document.findFirst({
     where: { id: req.params.docId, spaceId: req.params.id },

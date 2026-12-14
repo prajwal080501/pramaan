@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback } from "react";
+import { SUMMARY_EVENT } from "./PdfViewer";
 import { postDocument } from "@/lib/upload";
 import { Icons, Spinner, StatusDot, btnIcon, button, panelClass, useConfirm, type Tone } from "./ui";
 
@@ -83,6 +84,16 @@ export default function DocumentPanel({
       ignore = true;
     };
   }, [spaceId]);
+
+  // A summary written when a PDF was first opened shows here at once.
+  useEffect(() => {
+    const onSummary = (e: Event) => {
+      const { docId, summary, suggestedQuestions } = (e as CustomEvent<{ docId: string; summary: string; suggestedQuestions: string[] }>).detail;
+      setDocs((prev) => prev.map((d) => (d.id === docId && !d.summary ? { ...d, summary, suggestedQuestions } : d)));
+    };
+    window.addEventListener(SUMMARY_EVENT, onSummary);
+    return () => window.removeEventListener(SUMMARY_EVENT, onSummary);
+  }, []);
 
   // Poll while any document or pending new version is still processing
   useEffect(() => {
@@ -380,6 +391,17 @@ export default function DocumentPanel({
 
                     {doc.parseStatus === "failed" && doc.parseError && (
                       <p className="mt-2 rounded-[10px] bg-sys-red-bg px-2.5 py-2 text-[13px] text-sys-red">{doc.parseError}</p>
+                    )}
+
+                    {doc.parseStatus === "done" && !doc.summary && (
+                      <button
+                        onClick={() => onViewDoc({ id: doc.id, name: doc.name })}
+                        className="mt-1.5 inline-flex items-center gap-1 text-[13px] text-brand-600 transition-opacity hover:opacity-80"
+                        title="The summary is written the first time the document is opened"
+                      >
+                        <Icons.Sparkles className="h-3.5 w-3.5" />
+                        Open for a short summary
+                      </button>
                     )}
 
                     {doc.parseStatus === "done" && doc.summary && (
