@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { SUMMARY_EVENT } from "./PdfViewer";
+import PaperBookSheet from "./PaperBook";
 import { postDocument } from "@/lib/upload";
 import { Icons, Spinner, StatusDot, btnIcon, button, panelClass, useConfirm, type Tone } from "./ui";
 
@@ -69,6 +70,7 @@ export default function DocumentPanel({
   const versionFileRef = useRef<HTMLInputElement>(null);
   const replaceTarget = useRef<Doc | null>(null);
   const confirm = useConfirm();
+  const [paperBook, setPaperBook] = useState(false);
 
   const loadDocs = useCallback(async () => {
     const loaded = await fetchDocs(spaceId);
@@ -232,19 +234,26 @@ export default function DocumentPanel({
             {docs.length === 0 ? "PDFs only" : `${docs.length} ${docs.length === 1 ? "document" : "documents"}`}
           </p>
         </div>
-        <label className={`${button("primary", "sm")} cursor-pointer ${uploading ? "pointer-events-none opacity-60" : ""}`}>
-          {uploading ? <Spinner /> : <Icons.Plus className="h-4 w-4" strokeWidth={2.4} />}
-          {uploading ? "Uploading…" : "Add PDF"}
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".pdf,application/pdf"
-            multiple
-            onChange={handleUpload}
-            disabled={uploading}
-            className="hidden"
-          />
-        </label>
+        <div className="flex items-center gap-2">
+          {docs.some((d) => d.parseStatus === "done") && (
+            <button onClick={() => setPaperBook(true)} className={button("secondary", "sm")} title="Merge documents into a paper book with an index">
+              <Icons.Book className="h-4 w-4" /> Paper book
+            </button>
+          )}
+          <label className={`${button("primary", "sm")} cursor-pointer ${uploading ? "pointer-events-none opacity-60" : ""}`}>
+            {uploading ? <Spinner /> : <Icons.Plus className="h-4 w-4" strokeWidth={2.4} />}
+            {uploading ? "Uploading…" : "Add PDF"}
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              multiple
+              onChange={handleUpload}
+              disabled={uploading}
+              className="hidden"
+            />
+          </label>
+        </div>
         <input
           ref={versionFileRef}
           type="file"
@@ -254,6 +263,14 @@ export default function DocumentPanel({
           className="hidden"
         />
       </div>
+
+      {paperBook && (
+        <PaperBookSheet
+          spaceId={spaceId}
+          docs={docs.filter((d) => d.parseStatus === "done").map((d) => ({ id: d.id, name: d.name }))}
+          onClose={() => setPaperBook(false)}
+        />
+      )}
 
       {notice && (
         <div

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/api";
+import { offerClientUpdate } from "@/lib/whatsapp";
 import { addDays, addMonths, parseTyped, relativeDay } from "@/lib/dates";
 import { c, radius, type } from "@/lib/theme";
 import { OUTCOME_LABEL, type Hearing, type Outcome } from "@/lib/types";
@@ -57,6 +58,7 @@ export function OutcomeSheet({ hearing, today, onClose, onSaved }: { hearing: He
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onSaved(nextDate ? `${OUTCOME_LABEL[outcome]} · next ${relativeDay(nextDate, today)}` : `${OUTCOME_LABEL[outcome]} recorded`);
       reset();
+      offerClientUpdate(hearing.space.id, hearing.id, hearing.space.name);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save");
     } finally {

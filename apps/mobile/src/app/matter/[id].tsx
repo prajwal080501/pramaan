@@ -50,6 +50,7 @@ export default function MatterScreen() {
       {seen.has("documents") ? (
         <View style={{ flex: 1, display: tab === "documents" ? "flex" : "none" }}>
           <DocumentsPanel
+            matterName={title}
             spaceId={id}
             onAsk={(q) => {
               setDraft(q);

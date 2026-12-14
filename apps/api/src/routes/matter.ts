@@ -4,6 +4,9 @@ import { ALL_DAY_HOUR, REMINDER_KINDS, isYmd, syncAlerts, zonedTime } from "../l
 import { NotFoundError, ValidationError, bool, date, defined, email, offsets, oneOf, phone, str } from "../lib/validate.js";
 import { resolveClientId } from "./clients.js";
 import { ctx, resolveMemberId } from "../lib/access.js";
+import { buildChronology, renderChronologyPdf } from "../lib/chronology.js";
+import { clientUpdate } from "../lib/clientUpdate.js";
+import { sendPdf } from "../lib/pdfStream.js";
 
 /**
  * Matter management inside a space: details, parties, reminders and tasks.
@@ -90,6 +93,36 @@ matterRouter.patch(
       judge: str(b, "judge", { max: 160 }),
     });
     res.json(await prisma.space.update({ where: { id: req.params.id }, data, select: matterSelect }));
+  })
+);
+
+/* ---------- List of dates, client updates ---------- */
+
+/** The matter's chronology: hearings with outcomes, deadlines, and dated notes. */
+matterRouter.get(
+  "/list-of-dates",
+  h(async (req, res) => {
+    res.json(await buildChronology(req.params.id, ctx(req).timeZone));
+  })
+);
+
+matterRouter.get(
+  "/list-of-dates.pdf",
+  h(async (req, res) => {
+    const c = ctx(req);
+    const [ch, firm] = await Promise.all([
+      buildChronology(req.params.id, c.timeZone),
+      prisma.firm.findUniqueOrThrow({ where: { id: c.firmId }, select: { name: true } }),
+    ]);
+    sendPdf(res, await renderChronologyPdf(ch, firm.name), `List of Dates - ${ch.matter.name}.pdf`);
+  })
+);
+
+/** WhatsApp text about a hearing for the matter's client; the app opens wa.me, the user sends. */
+matterRouter.get(
+  "/hearings/:itemId/client-update",
+  h(async (req, res) => {
+    res.json(await clientUpdate(ctx(req), req.params.id, req.params.itemId!));
   })
 );
 

@@ -8,6 +8,7 @@ import { useCan } from "@/lib/session";
 import { c, type } from "@/lib/theme";
 import { KIND_LABEL, MATTER_STATUS_LABEL, PARTY_ROLE_LABEL, type MatterDetail, type MatterStatus, type Party, type PartyRole, type Reminder, type ReminderKind, type Task } from "@/lib/types";
 import { useLoad } from "@/lib/useLoad";
+import { ListOfDates } from "./ListOfDates";
 import { ClientPicker, type PickedClient } from "./ClientPicker";
 import { Button, Card, Choice, ErrorText, Field, Icon, Loading, Pill, Row, Screen, SectionTitle, Sheet } from "./ui";
 
@@ -128,6 +129,8 @@ export function MatterDetails({ spaceId, onRenamed }: { spaceId: string; onRenam
           ))}
         </Card>
       ) : null}
+
+      <ListOfDates spaceId={spaceId} matterName={m.name} canEdit={canEdit} />
 
       <SectionTitle>Tasks</SectionTitle>
       <Card style={{ padding: 0 }}>

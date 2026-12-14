@@ -6,6 +6,7 @@ import { c, radius, shadow, type } from "@/lib/theme";
 import type { DocumentRow, ParseStatus } from "@/lib/types";
 import { pickPdfs, uploadPdf } from "@/lib/upload";
 import { DocumentSummary } from "./DocumentSummary";
+import { PaperBookSheet } from "./PaperBookSheet";
 import { Button, Chip, Empty, ErrorText, Icon, Loading, Pressy } from "./ui";
 
 const WORKING: ParseStatus[] = ["pending", "parsing", "chunking"];
@@ -17,7 +18,7 @@ const STATUS_LABEL: Record<ParseStatus, string> = {
   failed: "Failed",
 };
 
-export function DocumentsPanel({ spaceId, onAsk }: { spaceId: string; onAsk: (q: string) => void }) {
+export function DocumentsPanel({ spaceId, matterName = "Matter", onAsk }: { spaceId: string; matterName?: string; onAsk: (q: string) => void }) {
   const canUpload = useCan("documents");
   const [docs, setDocs] = useState<DocumentRow[] | null>(null);
   const [error, setError] = useState("");
@@ -25,6 +26,7 @@ export function DocumentsPanel({ spaceId, onAsk }: { spaceId: string; onAsk: (q:
   const [refreshing, setRefreshing] = useState(false);
   const [version, setVersion] = useState(0);
   const [open, setOpen] = useState<DocumentRow | null>(null);
+  const [book, setBook] = useState(false);
   const onSummary = useCallback(
     (docId: string, summary: string, suggestedQuestions: string[]) =>
       setDocs((prev) => prev?.map((d) => (d.id === docId ? { ...d, summary, suggestedQuestions } : d)) ?? prev),
@@ -96,6 +98,9 @@ export function DocumentsPanel({ spaceId, onAsk }: { spaceId: string; onAsk: (q:
               onPress={add}
             />
           ) : null}
+          {docs?.some((d) => d.parseStatus === "done") ? (
+            <Button title="Paper book" icon="menu_book" kind="secondary" onPress={() => setBook(true)} />
+          ) : null}
           <ErrorText>{error}</ErrorText>
         </View>
       }
@@ -145,6 +150,15 @@ export function DocumentsPanel({ spaceId, onAsk }: { spaceId: string; onAsk: (q:
         );
       }}
     />
+    {book ? (
+      <PaperBookSheet
+        visible
+        spaceId={spaceId}
+        matterName={matterName}
+        docs={(docs ?? []).filter((d) => d.parseStatus === "done").map((d) => ({ id: d.id, name: d.name }))}
+        onClose={() => setBook(false)}
+      />
+    ) : null}
     <DocumentSummary spaceId={spaceId} doc={open} onClose={() => setOpen(null)} onAsk={onAsk} onSummary={onSummary} />
     </>
   );

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { ShareWithClient } from "../ClientUpdate";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMe } from "../MeProvider";
 import { Avatar } from "../TeamSheet";
@@ -342,6 +343,11 @@ function HearingRow({ h, today, showDate = false, onChanged }: { h: Hearing; tod
               <Icons.Check className="h-3.5 w-3.5" strokeWidth={2.6} />
               {h.outcomeNote?.text ?? (h.outcome ? OUTCOME_LABEL[h.outcome] : "Done")}
             </p>
+          )}
+          {done && can("matters") && (
+            <div className="mt-1.5">
+              <ShareWithClient spaceId={s.id} hearingId={h.id} />
+            </div>
           )}
         </div>
         {h.assignee && <Avatar person={h.assignee} size="h-6 w-6 text-[10px]" />}

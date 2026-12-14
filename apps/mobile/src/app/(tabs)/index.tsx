@@ -6,6 +6,7 @@ import { OutcomeSheet } from "@/components/OutcomeSheet";
 import { Card, Chip, Empty, ErrorText, FadeIn, Hero, HeroButton, Icon, Loading, Pressy, SectionTitle, tick } from "@/components/ui";
 import { api } from "@/lib/api";
 import { openPdf } from "@/lib/pdf";
+import { shareHearingWithClient } from "@/lib/whatsapp";
 import { addDays, dayLabel, relativeDay, timeOf } from "@/lib/dates";
 import { useCan, useSession } from "@/lib/session";
 import { c, gradient, radius, shadow, type } from "@/lib/theme";
@@ -134,7 +135,9 @@ export default function Today() {
             <SectionTitle>{court.court}</SectionTitle>
             <Card style={{ padding: 0 }}>
               {court.hearings.map((h, i) => (
-                <HearingRow key={h.id} h={h} first={i === 0} today={today} onRecord={canRecord && h.status === "open" ? () => setSheet(h) : undefined} />
+                <HearingRow key={h.id} h={h} first={i === 0} today={today} onRecord={canRecord && h.status === "open" ? () => setSheet(h) : undefined}
+                  onShare={canRecord ? () => void shareHearingWithClient(h.space.id, h.id) : undefined}
+                />
               ))}
             </Card>
           </View>
@@ -212,7 +215,7 @@ function HeroStat({ value, label, warn }: { value: number; label: string; warn?:
   );
 }
 
-function HearingRow({ h, first, today, showDate, onRecord }: { h: Hearing; first: boolean; today: string; showDate?: boolean; onRecord?: () => void }) {
+function HearingRow({ h, first, today, showDate, onRecord, onShare }: { h: Hearing; first: boolean; today: string; showDate?: boolean; onRecord?: () => void; onShare?: () => void }) {
   const done = h.status === "done";
   const sub = [h.space.caseNumber || h.space.matterNumber, h.space.client?.name, h.space.judge && `Before ${h.space.judge}`].filter(Boolean).join(" · ");
   return (
@@ -241,8 +244,14 @@ function HearingRow({ h, first, today, showDate, onRecord }: { h: Hearing; first
           </Text>
         ) : null}
         {done && h.outcome ? (
-          <View style={{ flexDirection: "row", marginTop: 4 }}>
+          <View style={{ flexDirection: "row", marginTop: 4, gap: 8 }}>
             <Chip label={OUTCOME_LABEL[h.outcome]} tone="green" />
+            {onShare ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Update ${h.space.name}'s client on WhatsApp`} onPress={onShare} hitSlop={6} style={s.wa}>
+                <Icon name="chat" color="#128c4b" size={14} />
+                <Text style={{ color: "#128c4b", fontWeight: "700", fontSize: 12 }}>Update client</Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -280,6 +289,7 @@ const s = StyleSheet.create({
   todayPill: { flex: 1, height: 38, borderRadius: 19, backgroundColor: "rgba(255,255,255,0.2)", alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 16, paddingVertical: 14 },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line },
+  wa: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "#e7f8ee", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   record: { backgroundColor: c.brandSoft, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, alignSelf: "center" },
   fab: {
     position: "absolute",

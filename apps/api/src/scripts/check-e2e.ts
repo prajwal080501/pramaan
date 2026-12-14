@@ -31,6 +31,7 @@ import { markReadyFollowUps } from "../lib/billing/followups.js";
 import { createFirmFor, todayIn } from "../lib/access.js";
 import { decryptSecret, encryptSecret } from "../lib/billing/secrets.js";
 import PDFDocument from "pdfkit";
+import { PDFDocument as PDFLib } from "pdf-lib";
 import { parsePdfWithReport } from "../parser/index.js";
 import { parseCapture, addDays } from "../lib/diary/parse.js";
 import { runMorningBriefs } from "../lib/diary/brief.js";
@@ -1102,6 +1103,65 @@ try {
       scanError.includes("scanned"),
     "digital PDFs are read from their text layer with page markers; a scan-only PDF needs OCR and says so when it's off"
   );
+
+  // WhatsApp client update: drafted from matter details and the recorded outcome (never document
+  // text), with the client's number in wa.me form; another firm gets 404.
+  const waClient = await p.client.create({ data: { firmId: user.firmId, name: "Zephyrine Ltd", phone: "098200 12345" } });
+  await p.space.update({ where: { id: dSpace.id }, data: { clientId: waClient.id } });
+  const wa = await json(mApi(`/matter/hearings/${todays.id}/client-update`, "GET", undefined, cookie, dSpace.id));
+  const waOpen = await json(mApi(`/matter/hearings/${nextHearing.id}/client-update`, "GET", undefined, cookie, dSpace.id));
+  const waStranger = await mApi(`/matter/hearings/${todays.id}/client-update`, "GET", undefined, intruderCookie, dSpace.id);
+  const waForeign = await mApi(`/matter/hearings/${todays.id}/client-update`, "GET", undefined, cookie, created.id);
+  check(
+    wa.phone === "919820012345" && wa.clientName === "Zephyrine Ltd" && /Dear Zephyrine Ltd/.test(wa.text) &&
+      /CS 77\/2026/.test(wa.text) && /Adjourned/.test(wa.text) && /Next date:/.test(wa.text) &&
+      /is listed on/.test(waOpen.text) && waStranger.status === 404 && waForeign.status === 404,
+    "the client update names the matter, the outcome and the next date, with a wa.me number; other matters and firms get 404"
+  );
+
+  // List of Dates: hearings (with outcome) and dated matter notes in order, and a PDF.
+  const filed = await json(dApi("/notes", "POST", { date: addDays(today, -30), text: "Plaint filed", spaceId: dSpace.id }));
+  const lod = await json(mApi("/matter/list-of-dates", "GET", undefined, cookie, dSpace.id));
+  const lodRows = lod.rows as { id: string; date: string; event: string; kind: string }[];
+  const lodPdf = await mApi("/matter/list-of-dates.pdf", "GET", undefined, cookie, dSpace.id);
+  const lodHead = Buffer.from(await lodPdf.arrayBuffer()).subarray(0, 4).toString();
+  check(
+    lodRows[0]?.id === filed.id && lodRows.some((r) => r.id === todays.id && /Adjourned/.test(r.event)) &&
+      lodRows.some((r) => r.id === nextHearing.id) && lodRows.every((r, i) => i === 0 || lodRows[i - 1]!.date <= r.date) &&
+      lodPdf.status === 200 && lodPdf.headers.get("content-type") === "application/pdf" && lodHead === "%PDF" &&
+      (await mApi("/matter/list-of-dates", "GET", undefined, intruderCookie, dSpace.id)).status === 404,
+    "the list of dates runs oldest first with hearing outcomes and added events, prints as a PDF, and is private"
+  );
+
+  // Paper book: index page(s), then every page of the chosen documents in order, numbered from `start`.
+  const pageCount = async (b: Buffer | Uint8Array) => (await PDFLib.load(b)).getPageCount();
+  const bookDocs = [];
+  for (const [n, pages] of [["Petition.pdf", 2], ["Agreement.pdf", 3]] as const) {
+    const bytes = await makePdf((d) => {
+      for (let i = 0; i < pages; i++) (i ? d.addPage() : d).text(`${n} page ${i + 1}`);
+    });
+    const key = newKey(dSpace.id, n);
+    await putFile(key, bytes);
+    bookDocs.push(await p.document.create({ data: { name: n, filePath: key, textContent: "", spaceId: dSpace.id, parseStatus: "done", contentHash: `book-${n}-${Date.now()}` } }));
+  }
+  const bookUrl = (items: unknown, extra = "") => `/documents/paper-book.pdf?items=${encodeURIComponent(JSON.stringify(items))}${extra}`;
+  const book = await mApi(bookUrl([{ id: bookDocs[0]!.id, label: "" }, { id: bookDocs[1]!.id, label: "Annexure P-1" }], "&start=5&title=Appeal"), "GET", undefined, cookie, dSpace.id);
+  const bookBytes = Buffer.from(await book.arrayBuffer());
+  const bookParsed = book.status === 200 ? await parsePdfWithReport(bookBytes, "book.pdf", "local") : null;
+  const bookPages = book.status === 200 ? await pageCount(bookBytes) : 0;
+  const badItems = await mApi(bookUrl([]), "GET", undefined, cookie, dSpace.id);
+  const foreignDoc = await mApi(bookUrl([{ id: bookDocs[0]!.id }]), "GET", undefined, cookie, created.id);
+  const strangerBook = await mApi(bookUrl([{ id: bookDocs[0]!.id }]), "GET", undefined, intruderCookie, dSpace.id);
+  const md = bookParsed?.markdown ?? "";
+  check(
+    book.status === 200 && book.headers.get("content-type") === "application/pdf" && bookPages === 6 &&
+      /APPEAL/i.test(md) && /Annexure P-1/.test(md) && /Petition\.pdf page 1/.test(md) && /Agreement\.pdf page 3/.test(md) &&
+      md.indexOf("Petition.pdf page 1") < md.indexOf("Agreement.pdf page 1") &&
+      /\b9\b/.test(md.slice(md.lastIndexOf("Agreement.pdf page 3"))) &&
+      badItems.status === 400 && foreignDoc.status === 404 && strangerBook.status === 404,
+    `the paper book has an index, then the documents in order, numbered from the start page (got ${bookPages} pages); bad lists get 400, others' documents 404`
+  );
+  await deleteFiles(bookDocs.map((d) => d.filePath));
 
   // Mobile: signup hands back a Bearer token; uploads ask for a target (multipart here, no Blob).
   const mobileEmail = `mobile-${Date.now()}@test.invalid`;

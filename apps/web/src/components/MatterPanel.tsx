@@ -31,6 +31,9 @@ import {
   type Reminder,
 } from "@/lib/matter";
 import type { OpenSource } from "./ChatPanel";
+import ListOfDates from "./ListOfDates";
+import { ShareWithClient } from "./ClientUpdate";
+import { useMe } from "./MeProvider";
 
 type MatterForm = Record<
   "name" | "matterNumber" | "practiceArea" | "description" | "court" | "caseNumber" | "judge" | "openedAt",
@@ -61,6 +64,7 @@ export default function MatterPanel({
   onOpenSource: OpenSource;
   onRenamed: (name: string) => void;
 }) {
+  const { can } = useMe();
   const [matter, setMatter] = useState<Matter | null>(null);
   const [parties, setParties] = useState<Party[]>([]);
   const [hearings, setHearings] = useState<Reminder[]>([]);
@@ -271,6 +275,12 @@ export default function MatterPanel({
                   </span>
                   <Icons.ChevronRight className="h-4 w-4 text-label-4" />
                 </button>
+                {nextHearing && can("matters") && (
+                  <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+                    <span className="text-[13px] text-label-2">Tell the client about the next date</span>
+                    <ShareWithClient spaceId={spaceId} hearingId={nextHearing.id} />
+                  </div>
+                )}
               </>
             )}
           </GroupedSection>
@@ -372,6 +382,12 @@ export default function MatterPanel({
           </GroupedSection>
         </div>
       </div>
+
+      {!editing && (
+        <div className="mt-6">
+          <ListOfDates key={version} spaceId={spaceId} onOpenSource={onOpenSource} canEdit={can("matters")} />
+        </div>
+      )}
 
       {partySheet && (
         <PartySheet

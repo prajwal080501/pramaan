@@ -11,6 +11,9 @@ import { ingestDocument } from "../ingest/pipeline.js";
 import { redactAnswersUsing } from "../lib/citations.js";
 import { clearSuggestionsFrom } from "../lib/suggestions.js";
 import { ensureSummary } from "../lib/lazyInsights.js";
+import { buildPaperBook } from "../lib/paperBook.js";
+import { sendPdf } from "../lib/pdfStream.js";
+import { ValidationError } from "../lib/validate.js";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
@@ -317,6 +320,62 @@ documentsRouter.post("/", upload.single("file"), async (req: Request<{ id: strin
 
 /** Version history of the document that `docId` belongs to, newest first. */
 /**
+ * A paper book: the chosen documents in order, with an index, continuous page numbers and
+ * annexure labels. GET so phones and browsers can download it like any PDF:
+ *   ?items=[{"id":"…","label":"Annexure P-1"},…]&title=Paper Book&start=1
+ * Built on request and streamed, never stored.
+ */
+documentsRouter.get("/paper-book.pdf", async (req: Request<{ id: string }>, res) => {
+  let items: { id: string; label: string | null }[];
+  try {
+    const raw = JSON.parse(String(req.query.items ?? "[]")) as unknown;
+    if (!Array.isArray(raw) || !raw.length || raw.length > 100) throw new Error();
+    items = raw.map((x) => {
+      const o = x as { id?: unknown; label?: unknown };
+      if (typeof o.id !== "string") throw new Error();
+      return { id: o.id, label: typeof o.label === "string" && o.label.trim() ? o.label.trim().slice(0, 40) : null };
+    });
+  } catch {
+    res.status(400).json({ error: "items must be a list of 1 to 100 documents" });
+    return;
+  }
+  const start = Math.max(1, Math.min(9999, Number.parseInt(String(req.query.start ?? "1"), 10) || 1));
+  const title = String(req.query.title ?? "").trim().slice(0, 80) || "Paper Book";
+
+  const [space, docs] = await Promise.all([
+    prisma.space.findUniqueOrThrow({ where: { id: req.params.id }, select: { name: true, caseNumber: true, court: true } }),
+    prisma.document.findMany({ where: { spaceId: req.params.id, id: { in: items.map((i) => i.id) } }, select: { id: true, name: true, filePath: true } }),
+  ]);
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  if (items.some((i) => !byId.has(i.id))) {
+    res.status(404).json({ error: "Document not found" });
+    return;
+  }
+  const loaded = [];
+  for (const i of items) {
+    const d = byId.get(i.id)!;
+    const bytes = await readFile(d.filePath);
+    if (!bytes) {
+      res.status(404).json({ error: `${d.name}: file not found` });
+      return;
+    }
+    loaded.push({ name: d.name, label: i.label, bytes });
+  }
+  try {
+    const pdf = await buildPaperBook({
+      title,
+      lines: [space.court, space.caseNumber && `Case No. ${space.caseNumber}`, space.name].filter((x): x is string => !!x),
+      items: loaded,
+      startPage: start,
+    });
+    sendPdf(res, pdf, `${title} - ${space.name}.pdf`);
+  } catch (err) {
+    if (err instanceof ValidationError) res.status(400).json({ error: err.message });
+    else throw err;
+  }
+});
+
+/**
  * The document's short summary, written the first time anyone opens it and saved on that version.
  * "generating" means another request is writing it: ask again in a few seconds.
  */
@@ -408,12 +467,7 @@ documentsRouter.get("/:docId", async (req: Request<DocParams>, res) => {
     res.status(404).json({ error: "File not found" });
     return;
   }
-  res.setHeader("Content-Type", "application/pdf");
-  res.setHeader(
-    "Content-Disposition",
-    `inline; filename*=UTF-8''${encodeURIComponent(document.name)}`
-  );
-  res.send(buffer);
+  sendPdf(res, buffer, document.name);
 });
 
 /**
