@@ -16,6 +16,7 @@ import { invitationsRouter, teamRouter } from "./routes/team.js";
 import { diaryRouter } from "./routes/diary.js";
 import { jsonReplacer } from "./middleware/idempotency.js";
 import { cronRouter } from "./routes/cron.js";
+import { mcpRouter } from "./mcp/route.js";
 
 const app = express();
 
@@ -38,6 +39,7 @@ app.use("/api/team", teamRouter);
 app.use("/api/invitations", invitationsRouter);
 app.use("/api/diary", diaryRouter);
 app.use("/api/cron", cronRouter);
+app.use("/api/mcp", mcpRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found" });
