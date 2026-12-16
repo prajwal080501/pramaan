@@ -7,14 +7,15 @@ import { Icons, SegmentedControl, panelClass } from "./ui";
 import MatterPanel from "./MatterPanel";
 import RemindersPanel from "./RemindersPanel";
 import BillingPanel from "./billing/BillingPanel";
+import DraftsBoard from "./drafts/DraftsBoard";
 import DocumentPanel from "./DocumentPanel";
 import ChatPanel, { type ChatHandle } from "./ChatPanel";
 import PdfViewer from "./PdfViewer";
 import ChunkViewer from "./ChunkViewer";
 import { useMe } from "./MeProvider";
 
-type Tab = "chat" | "matter" | "reminders" | "billing";
-const TABS: Tab[] = ["chat", "matter", "reminders", "billing"];
+type Tab = "chat" | "matter" | "reminders" | "drafts" | "billing";
+const TABS: Tab[] = ["chat", "matter", "reminders", "drafts", "billing"];
 
 interface SpaceSummary {
   id: string;
@@ -83,6 +84,7 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
                 </>
               ),
             },
+            { value: "drafts", label: "Drafts" },
             ...(allowed.includes("billing") ? [{ value: "billing" as const, label: can("billing") ? "Billing" : "Time" }] : []),
           ]}
         />
@@ -113,6 +115,13 @@ export default function SpaceView({ params }: { params: Promise<{ id: string }> 
         />
       )}
       {tab === "reminders" && <RemindersPanel spaceId={spaceId} onOpenSource={setViewingDoc} />}
+      {tab === "drafts" && (
+        <DraftsBoard
+          spaceId={spaceId}
+          initialId={searchParams.get("draft")}
+          onOpen={(id) => router.replace(`/space/${spaceId}?tab=drafts${id ? `&draft=${id}` : ""}`, { scroll: false })}
+        />
+      )}
       {tab === "billing" && <BillingPanel spaceId={spaceId} onOpenSource={setViewingDoc} />}
 
       {viewingDoc && (

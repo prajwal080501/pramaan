@@ -4,7 +4,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { hit, tooMany } from "../lib/rateLimit.js";
 import { createPramaanServer, sessionFrom } from "./server.js";
-import { SCOPE, resourceMetadataUrl, verifyAccessToken } from "./tokens.js";
+import { ALL_SCOPES, resourceMetadataUrl, verifyAccessToken } from "./tokens.js";
 
 /*
  * POST /api/mcp: Pramaan as an MCP server (Streamable HTTP, stateless: a fresh server per
@@ -34,7 +34,7 @@ declare module "express-serve-static-core" {
 }
 
 function challenge(res: Response, status: 401 | 403, error: string, description: string) {
-  const params = [`resource_metadata="${resourceMetadataUrl()}"`, `scope="${SCOPE}"`];
+  const params = [`resource_metadata="${resourceMetadataUrl()}"`, `scope="${ALL_SCOPES}"`];
   if (error) params.unshift(`error="${error}"`, `error_description="${description}"`);
   res.status(status).set("WWW-Authenticate", `Bearer ${params.join(", ")}`).json({ error: error || "unauthorized", error_description: description });
 }
@@ -54,7 +54,7 @@ async function requireMcpToken(req: Request, res: Response, next: NextFunction) 
   } catch (err) {
     console.error("MCP rate limit failed:", err instanceof Error ? err.message : err);
   }
-  req.auth = { token, clientId: v.grantId, scopes: [SCOPE], expiresAt: v.expiresAt, extra: { ctx: v.ctx, grantId: v.grantId } };
+  req.auth = { token, clientId: v.grantId, scopes: v.scopes, expiresAt: v.expiresAt, extra: { ctx: v.ctx, grantId: v.grantId, scopes: v.scopes, label: v.label } };
   next();
 }
 

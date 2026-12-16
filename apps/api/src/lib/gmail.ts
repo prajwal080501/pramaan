@@ -3,10 +3,10 @@ import { prisma } from "./prisma.js";
 import { decryptSecret, encryptSecret } from "./billing/secrets.js";
 import { GMAIL_SEND_SCOPE, type GoogleClaims, type GoogleTokens } from "./google.js";
 import { ValidationError } from "./validate.js";
-import type { Email } from "./email.js";
+import { recipients, sendEmail, type Email } from "./email.js";
 
 /**
- * Sending invitations from the inviter's own Gmail. The user connects once (scope gmail.send only:
+ * Sending from the user's own Gmail: invitations, invoice emails and their drafts. The user connects once (scope gmail.send only:
  * we can send as them, never read their mail); the refresh token is stored encrypted. Every send
  * trades it for a short-lived access token. If Google says the grant is gone (revoked in their
  * Google account, password change, 6 months unused), the connection is deleted and the caller
@@ -67,26 +67,53 @@ const noBreaks = (s: string) => s.replace(/[\r\n]+/g, " ");
 const wrap76 = (b64: string) => b64.replace(/.{1,76}/g, "$&\r\n");
 
 function mime(from: { name: string; email: string }, email: Email): string {
-  const boundary = `pramaan-${randomBytes(12).toString("hex")}`;
-  const lines = [
-    `From: ${header(noBreaks(from.name).replace(/["\\]/g, ""))} <${from.email}>`,
-    `To: ${noBreaks(email.to)}`,
-    `Subject: ${header(noBreaks(email.subject))}`,
-    ...(email.replyTo ? [`Reply-To: ${noBreaks(email.replyTo)}`] : []),
-    "MIME-Version: 1.0",
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+  const tag = randomBytes(12).toString("hex");
+  const alt = `pramaan-alt-${tag}`;
+  const mixed = `pramaan-mix-${tag}`;
+  const files = email.attachments ?? [];
+  const list = (xs: string[]) => xs.map(noBreaks).join(", ");
+  const body = [
+    `Content-Type: multipart/alternative; boundary="${alt}"`,
     "",
-    `--${boundary}`,
+    `--${alt}`,
     'Content-Type: text/plain; charset="UTF-8"',
     "Content-Transfer-Encoding: base64",
     "",
     wrap76(Buffer.from(email.text, "utf8").toString("base64")),
-    `--${boundary}`,
+    `--${alt}`,
     'Content-Type: text/html; charset="UTF-8"',
     "Content-Transfer-Encoding: base64",
     "",
     wrap76(Buffer.from(email.html, "utf8").toString("base64")),
-    `--${boundary}--`,
+    `--${alt}--`,
+  ];
+  const lines = [
+    `From: ${header(noBreaks(from.name).replace(/["\\]/g, ""))} <${from.email}>`,
+    `To: ${list(recipients(email.to))}`,
+    ...(email.cc?.length ? [`Cc: ${list(email.cc)}`] : []),
+    `Subject: ${header(noBreaks(email.subject))}`,
+    ...(email.replyTo ? [`Reply-To: ${noBreaks(email.replyTo)}`] : []),
+    "MIME-Version: 1.0",
+    ...(files.length
+      ? [
+          `Content-Type: multipart/mixed; boundary="${mixed}"`,
+          "",
+          `--${mixed}`,
+          ...body,
+          ...files.flatMap((f) => {
+            const name = header(noBreaks(f.filename).replace(/["\\]/g, "_"));
+            return [
+              `--${mixed}`,
+              `Content-Type: ${f.contentType ?? "application/octet-stream"}; name="${name}"`,
+              `Content-Disposition: attachment; filename="${name}"`,
+              "Content-Transfer-Encoding: base64",
+              "",
+              wrap76(f.content.toString("base64")),
+            ];
+          }),
+          `--${mixed}--`,
+        ]
+      : body),
     "",
   ];
   return lines.join("\r\n");
@@ -136,4 +163,23 @@ export async function disconnectGmail(userId: string) {
     /* the row goes regardless */
   }
   await prisma.gmailSender.deleteMany({ where: { userId } });
+}
+
+/** Where an email the user sends will come from: their Gmail if connected, else Pramaan's address. */
+export async function senderFor(userId: string): Promise<{ gmail: string | null; fallback: string }> {
+  const s = await gmailSenderOf(userId);
+  const ok = !!s && !!process.env.GOOGLE_CLIENT_ID && !!process.env.GOOGLE_CLIENT_SECRET;
+  return { gmail: ok ? s!.email : null, fallback: process.env.EMAIL_FROM ?? "Pramaan" };
+}
+
+/**
+ * Send an email the user asked to send: from their connected Gmail, otherwise from Pramaan's
+ * address with replies going to them. Returns the address it went from.
+ */
+export async function sendAsUser(userId: string, email: Email): Promise<string> {
+  const u = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true, email: true } });
+  const via = await sendViaGmail(userId, u.name || u.email, email);
+  if (via) return via;
+  await sendEmail({ ...email, replyTo: email.replyTo ?? u.email });
+  return process.env.EMAIL_FROM ?? "Pramaan";
 }

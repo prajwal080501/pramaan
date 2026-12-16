@@ -13,8 +13,15 @@ import { resolveCtxInFirm, type Ctx } from "../lib/access.js";
  * - Settings: one 30-day access token, shown once, for clients that take a static header.
  */
 
-/** The one scope: read what the user can see. */
+/**
+ * matters:read: read what the user can see. matters:write: save drafts, and (when the firm's
+ * aiActions switch is on) create clients, matters and draft invoices. Connections made before
+ * matters:write existed keep read only until reconnected.
+ */
 export const SCOPE = "matters:read";
+export const WRITE_SCOPE = "matters:write";
+export const SCOPES = [SCOPE, WRITE_SCOPE] as const;
+export const ALL_SCOPES = SCOPES.join(" ");
 const HOUR = 60 * 60;
 const DAY = 24 * HOUR;
 export const ACCESS_TTL = HOUR;
@@ -68,7 +75,7 @@ export async function issueTokens(tx: Tx, grantId: string, opts: { refresh: bool
 export async function createStaticGrant(userId: string, firmId: string) {
   return prisma.$transaction(async (tx) => {
     const grant = await tx.mcpGrant.create({
-      data: { userId, firmId, label: "Token for Claude Code", scope: SCOPE, resource: mcpResource() },
+      data: { userId, firmId, label: "Token for Claude Code", scope: ALL_SCOPES, resource: mcpResource() },
     });
     const { access } = await issueTokens(tx, grant.id, { refresh: false, accessTtl: STATIC_TTL });
     return { token: access, grantId: grant.id, expiresInDays: STATIC_TTL / DAY };
@@ -88,7 +95,7 @@ export async function revokeGrants(where: Prisma.McpGrantWhereInput) {
 }
 
 export type Verified =
-  | { ok: true; ctx: Ctx; grantId: string; expiresAt: number }
+  | { ok: true; ctx: Ctx; grantId: string; expiresAt: number; scopes: string[]; label: string }
   | { ok: false; reason: "invalid" | "disabled" };
 
 /**
@@ -103,7 +110,9 @@ export async function verifyAccessToken(token: string): Promise<Verified> {
     select: {
       kind: true,
       expiresAt: true,
-      grant: { select: { id: true, userId: true, firmId: true, resource: true, revokedAt: true, lastUsedAt: true, firm: { select: { aiAssistants: true } } } },
+      grant: {
+        select: { id: true, userId: true, firmId: true, resource: true, revokedAt: true, lastUsedAt: true, scope: true, label: true, firm: { select: { aiAssistants: true } } },
+      },
     },
   });
   if (!row || row.kind !== "access" || row.expiresAt.getTime() <= Date.now()) return { ok: false, reason: "invalid" };
@@ -116,7 +125,7 @@ export async function verifyAccessToken(token: string): Promise<Verified> {
   if (!g.lastUsedAt || Date.now() - g.lastUsedAt.getTime() > 60_000) {
     await prisma.mcpGrant.update({ where: { id: g.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
   }
-  return { ok: true, ctx, grantId: g.id, expiresAt: Math.floor(row.expiresAt.getTime() / 1000) };
+  return { ok: true, ctx, grantId: g.id, expiresAt: Math.floor(row.expiresAt.getTime() / 1000), scopes: g.scope.split(" ").filter(Boolean), label: g.label };
 }
 
 /**

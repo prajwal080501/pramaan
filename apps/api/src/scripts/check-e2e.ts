@@ -659,7 +659,7 @@ try {
   const preview = await json(bApi(`/follow-ups/${fus[0].id}/send?dryRun=1`, "POST"));
   const stillReady = await p.invoiceFollowUp.findUnique({ where: { id: fus[0].id } });
   check(
-    preview.sent === false && preview.email.to === "accounts@mehta.example" && preview.email.subject.includes("TST/") &&
+    preview.sent === false && preview.email.to.join() === "accounts@mehta.example" && preview.email.subject.includes("TST/") &&
       stillReady?.status === "ready",
     "follow-up preview shows the email and sends nothing"
   );

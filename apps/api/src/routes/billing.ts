@@ -304,7 +304,7 @@ billingRouter.get(
 billingRouter.post(
   "/invoices/:id/send",
   handle<{ id: string }>(async (req, res) => {
-    const r = await sendInvoice(ctx(req), req.params.id, req.query.dryRun === "1");
+    const r = await sendInvoice(ctx(req), req.params.id, req.query.dryRun === "1", req.body?.edits);
     res.json(r);
   })
 );
@@ -412,7 +412,7 @@ billingRouter.get(
 billingRouter.post(
   "/follow-ups/:id/send",
   handle<{ id: string }>(async (req, res) => {
-    res.json(await sendFollowUp(ctx(req), req.params.id, req.query.dryRun === "1"));
+    res.json(await sendFollowUp(ctx(req), req.params.id, req.query.dryRun === "1", req.body?.edits));
   })
 );
 

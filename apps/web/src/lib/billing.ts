@@ -42,6 +42,8 @@ export interface InvoiceSummary {
   balance: number;
   overdue: boolean;
   createdAt: string;
+  /** When it was last emailed to the client. */
+  sentAt?: string | null;
   client?: { id: string; name: string } | null;
   space?: { id: string; name: string } | null;
 }
@@ -190,7 +192,10 @@ export interface ClientBilling {
 }
 
 export interface EmailPreview {
-  email: { to: string; subject: string; text: string; replyTo?: string };
+  email: { to: string[]; cc: string[]; subject: string; text: string; replyTo?: string };
+  /** Who it will come from: the user's Gmail if connected, else Pramaan's address. */
+  from?: { gmail: string | null; fallback: string };
+  attachment?: string;
   sent: boolean;
 }
 

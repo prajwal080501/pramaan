@@ -43,7 +43,7 @@ export async function resolveClientId(firmId: string, raw: unknown): Promise<str
   return client.id;
 }
 
-function clientFields(b: Record<string, unknown>, creating: boolean) {
+export function clientFields(b: Record<string, unknown>, creating: boolean) {
   const gstin = str({ g: typeof b.gstin === "string" ? b.gstin.trim().toUpperCase() : b.gstin }, "g", { max: 15 });
   if (gstin && !GSTIN_RE.test(gstin)) throw new ValidationError("GSTIN doesn't look right (15 characters, e.g. 27ABCDE1234F1Z5)");
   let stateCode = str(b, "stateCode", { max: 2 });

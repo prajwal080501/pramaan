@@ -8,7 +8,9 @@ import { rateLimit } from "../lib/rateLimit.js";
 import { OAuthError, isLoopback, registerClient, resolveClient, type ClientInfo } from "./clients.js";
 import {
   ACCESS_TTL,
+  ALL_SCOPES,
   SCOPE,
+  SCOPES,
   hashToken,
   issueTokens,
   issuer,
@@ -48,7 +50,7 @@ wellKnownRouter.get(["/oauth-protected-resource", "/oauth-protected-resource/api
   res.json({
     resource: mcpResource(),
     authorization_servers: [issuer()],
-    scopes_supported: [SCOPE],
+    scopes_supported: [...SCOPES],
     bearer_methods_supported: ["header"],
     resource_name: "Pramaan",
     resource_documentation: `${appUrl()}/`,
@@ -64,7 +66,7 @@ wellKnownRouter.get("/oauth-authorization-server", (_req, res) => {
     token_endpoint: `${base}/api/oauth/token`,
     registration_endpoint: `${base}/api/oauth/register`,
     revocation_endpoint: `${base}/api/oauth/revoke`,
-    scopes_supported: [SCOPE],
+    scopes_supported: [...SCOPES],
     response_types_supported: ["code"],
     response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
@@ -149,12 +151,14 @@ async function checkAuthorizeRequest(q: Record<string, unknown>): Promise<Author
   const codeChallenge = str(q.code_challenge);
   if (!codeChallenge || !/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge)) throw fail("invalid_request", "A PKCE code_challenge is required.");
   if (q.code_challenge_method !== "S256") throw fail("invalid_request", "code_challenge_method must be S256.");
-  const scopes = (str(q.scope) ?? SCOPE).split(" ").filter(Boolean);
-  if (!scopes.every((s) => s === SCOPE)) throw fail("invalid_scope", `The only scope is ${SCOPE}.`);
+  // No scope asked: everything. Read is always included (nothing works without it).
+  const wanted = new Set((str(q.scope) ?? ALL_SCOPES).split(" ").filter(Boolean));
+  if (![...wanted].every((s) => (SCOPES as readonly string[]).includes(s))) throw fail("invalid_scope", `Scopes are: ${ALL_SCOPES}.`);
+  const scope = SCOPES.filter((s) => s === SCOPE || wanted.has(s)).join(" ");
   // Clients must name the MCP server they want a token for (RFC 8707); it can only be ours.
   const resource = str(q.resource) ?? mcpResource();
   if (!sameResource(resource, mcpResource())) throw fail("invalid_target", "Tokens can only be issued for this server's MCP endpoint.");
-  return { client, redirectUri, state, codeChallenge, scope: SCOPE, resource: mcpResource() };
+  return { client, redirectUri, state, codeChallenge, scope, resource: mcpResource() };
 }
 
 /** Where the browser goes after the decision: code or error, state, and our issuer (RFC 9207). */

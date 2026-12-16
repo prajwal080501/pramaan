@@ -14,6 +14,7 @@ import { ensureSummary } from "../lib/lazyInsights.js";
 import { buildPaperBook } from "../lib/paperBook.js";
 import { sendPdf } from "../lib/pdfStream.js";
 import { ValidationError } from "../lib/validate.js";
+import { redactDraftsUsing } from "../lib/drafts.js";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
@@ -472,7 +473,8 @@ documentsRouter.get("/:docId", async (req: Request<DocParams>, res) => {
 
 /**
  * Delete a document: every version, its chunks, its files, and every chat answer that was
- * generated from it (redacted in the same transaction, so no answer outlives its source).
+ * generated from it (redacted in the same transaction, so no answer outlives its source), and
+ * every draft that drew on it or attaches it.
  * LlamaCloud keeps no copy: the parser deletes it there right after parsing.
  */
 documentsRouter.delete("/:docId", async (req: Request<DocParams>, res) => {
@@ -494,6 +496,7 @@ documentsRouter.delete("/:docId", async (req: Request<DocParams>, res) => {
   // Rows first (chunks cascade), so the document is unsearchable even if a file delete fails.
   const redactedAnswers = await prisma.$transaction(async (tx) => {
     const redacted = await redactAnswersUsing(tx, req.params.id, versionIds);
+    await redactDraftsUsing(tx, req.params.id, versionIds);
     await clearSuggestionsFrom(tx, req.params.id, versionIds);
     await tx.document.deleteMany({ where: { id: { in: versionIds } } });
     return redacted;

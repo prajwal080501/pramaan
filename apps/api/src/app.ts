@@ -19,6 +19,7 @@ import { cronRouter } from "./routes/cron.js";
 import { mcpRouter } from "./mcp/route.js";
 import { oauthRouter, wellKnownRouter } from "./mcp/oauth.js";
 import { assistantsRouter } from "./routes/assistants.js";
+import { draftsRouter } from "./routes/drafts.js";
 
 const app = express();
 
@@ -44,6 +45,7 @@ app.use("/api/cron", cronRouter);
 app.use("/api/mcp", mcpRouter);
 app.use("/api/oauth", oauthRouter);
 app.use("/api/assistants", assistantsRouter);
+app.use("/api/drafts", draftsRouter);
 // OAuth discovery for MCP clients; the web app forwards these paths here (next.config.ts).
 app.use("/.well-known", wellKnownRouter);
 

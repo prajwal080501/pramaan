@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { prisma } from "../lib/prisma.js";
-import { deleteSpaceFiles } from "../lib/storage.js";
+import { deleteFiles, deleteSpaceFiles } from "../lib/storage.js";
+import { fileKeysOf } from "../lib/drafts.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 import { documentsRouter } from "./documents.js";
 import { chatRouter } from "./chat.js";
@@ -116,7 +117,10 @@ spacesRouter.delete("/:id", loadSpace, async (req: Request<{ id: string }>, res)
       return;
     }
   }
+  // Drafts in the matter go with it (cascade); their uploaded files are deleted here.
+  const draftFiles = fileKeysOf(await prisma.draft.findMany({ where: { spaceId: req.params.id }, select: { attachments: true } }));
   await prisma.space.delete({ where: { id: req.params.id } });
+  await deleteFiles(draftFiles).catch((err) => console.error("Could not delete draft files:", err instanceof Error ? err.message : err));
   await deleteSpaceFiles(req.params.id).catch((err) =>
     console.error("Could not delete stored files:", err instanceof Error ? err.message : err)
   );

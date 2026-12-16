@@ -123,10 +123,23 @@ export default function OAuthConsent() {
           <Icons.Check className="mt-0.5 h-4 w-4 shrink-0 text-sys-green" strokeWidth={2.6} />
           List the matters you can see, search their documents and read pages, and read your diary.
         </li>
-        <li className="flex gap-2.5">
-          <Icons.Lock className="mt-0.5 h-4 w-4 shrink-0 text-label-2" />
-          Read-only: it can&apos;t change, send or delete anything.
-        </li>
+        {info.scope.split(" ").includes("matters:write") ? (
+          <>
+            <li className="flex gap-2.5">
+              <Icons.Check className="mt-0.5 h-4 w-4 shrink-0 text-sys-green" strokeWidth={2.6} />
+              Save letters and emails it writes to your Drafts, and, if your firm allows it, add clients, open matters and draft invoices.
+            </li>
+            <li className="flex gap-2.5">
+              <Icons.Lock className="mt-0.5 h-4 w-4 shrink-0 text-label-2" />
+              It can&apos;t send email, issue invoices or delete anything: you do that in Pramaan.
+            </li>
+          </>
+        ) : (
+          <li className="flex gap-2.5">
+            <Icons.Lock className="mt-0.5 h-4 w-4 shrink-0 text-label-2" />
+            Read-only: it can&apos;t change, send or delete anything.
+          </li>
+        )}
         <li className="flex gap-2.5">
           <Icons.Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-label-2" />
           Passages it reads are sent to {info.client.name} and stay there, even if you later delete the document in Pramaan. Your firm can see what was read.

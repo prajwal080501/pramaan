@@ -215,27 +215,56 @@ export function SectionSwitcher() {
   const { can } = useMe();
   const section = pathname.startsWith("/diary")
     ? "diary"
-    : pathname.startsWith("/clients")
+    : pathname.startsWith("/drafts")
+      ? "drafts"
+      : pathname.startsWith("/clients")
       ? "clients"
       : pathname.startsWith("/billing")
         ? "billing"
         : "spaces";
+  // New drafts from an AI assistant, checked on each navigation.
+  const [unseen, setUnseen] = useState(0);
+  const [recount, setRecount] = useState(0);
+  useEffect(() => {
+    const bump = () => setRecount((n) => n + 1);
+    window.addEventListener("pramaan:drafts-seen", bump);
+    return () => window.removeEventListener("pramaan:drafts-seen", bump);
+  }, []);
+  useEffect(() => {
+    let ignore = false;
+    fetch("/api/drafts/unseen")
+      .then((r) => (r.ok ? r.json() : { count: 0 }))
+      .then((d: { count: number }) => !ignore && setUnseen(d.count))
+      .catch(() => {});
+    return () => {
+      ignore = true;
+    };
+  }, [pathname, recount]);
   const tab = (active: boolean) =>
-    `rounded-[7px] px-2 py-1 text-[13px] font-medium transition-colors sm:px-3 ${
+    `shrink-0 rounded-[7px] px-1.5 py-1 text-[13px] font-medium transition-colors min-[400px]:px-2 sm:px-3 ${
       active ? "bg-white text-label shadow-[0_1px_2px_rgb(0_0_0/0.1),0_0_0_0.5px_rgb(0_0_0/0.04)]" : "text-label-2 hover:text-label"
     }`;
   return (
-    <nav aria-label="Sections" className="flex rounded-[9px] bg-fill p-0.5">
+    // Scrolls sideways on narrow phones rather than running into the toolbar icons.
+    <nav aria-label="Sections" className="flex min-w-0 overflow-x-auto rounded-[9px] bg-fill p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {(
         [
           ["diary", "/diary", "Diary"],
           ["spaces", "/dashboard", "Spaces"],
           ["clients", "/clients", "Clients"],
+          ["drafts", "/drafts", "Drafts"],
           ["billing", "/billing", "Billing"],
         ] as const
       ).filter(([key]) => key !== "billing" || can("billing")).map(([key, href, label]) => (
-        <Link key={key} href={href} className={tab(section === key)} aria-current={section === key ? "page" : undefined}>
+        <Link key={key} href={href} className={`${tab(section === key)} relative`} aria-current={section === key ? "page" : undefined}>
           {label}
+          {key === "drafts" && unseen > 0 && (
+            <span
+              className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-gradient-to-br from-[#7c5cff] to-[#d16ad8] ring-2 ring-[#eeeef0]"
+              aria-label={`${unseen} new from AI`}
+              title={`${unseen} new from AI`}
+            />
+          )}
         </Link>
       ))}
     </nav>

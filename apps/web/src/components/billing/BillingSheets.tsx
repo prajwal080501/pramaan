@@ -347,13 +347,24 @@ export function EmailPreviewSheet({
   onSent: () => void;
 }) {
   const [preview, setPreview] = useState<EmailPreview | null>(null);
+  const [to, setTo] = useState("");
+  const [cc, setCc] = useState("");
+  const [subject, setSubject] = useState("");
+  const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
     let ignore = false;
     api<EmailPreview>(`${path}?dryRun=1`, { method: "POST" })
-      .then((p) => !ignore && setPreview(p))
+      .then((p) => {
+        if (ignore) return;
+        setPreview(p);
+        setTo(p.email.to.join(", "));
+        setCc(p.email.cc.join(", "));
+        setSubject(p.email.subject);
+        setText(p.email.text);
+      })
       .catch((e) => !ignore && setError(errText(e, "Could not prepare the email")));
     return () => {
       ignore = true;
@@ -363,8 +374,9 @@ export function EmailPreviewSheet({
   async function send() {
     setSending(true);
     setError("");
+    const list = (s: string) => s.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
     try {
-      await api(path, { method: "POST" });
+      await api(path, { method: "POST", body: { edits: { to: list(to), cc: list(cc), subject, text } } });
       onSent();
     } catch (e) {
       setError(errText(e, "Could not send"));
@@ -372,10 +384,11 @@ export function EmailPreviewSheet({
     }
   }
 
+  const field = "min-w-0 flex-1 bg-transparent text-right text-[15px] text-label placeholder:text-label-3 focus:outline-none";
   return (
     <Modal onClose={onClose} className="max-w-lg">
-      <ModalHeader title={title} subtitle="Check the email. It goes out only when you press Send." onClose={onClose} />
-      <div className="max-h-[60vh] overflow-y-auto bg-grouped px-4 py-4">
+      <ModalHeader title={title} subtitle="Edit anything you like. It goes out only when you press Send." onClose={onClose} />
+      <div className="max-h-[65vh] overflow-y-auto bg-grouped px-4 py-4">
         <FormError message={error} />
         {!preview && !error ? (
           <div className="flex justify-center py-10 text-label-3">
@@ -383,16 +396,33 @@ export function EmailPreviewSheet({
           </div>
         ) : (
           preview && (
-            <GroupedSection>
-              <FormRow label="To">
-                <span className="min-w-0 flex-1 truncate text-right text-[15px] text-label">{preview.email.to}</span>
-              </FormRow>
-              <FormRow label="Subject">
-                <span className="min-w-0 flex-1 text-right text-[15px] text-label">{preview.email.subject}</span>
-              </FormRow>
-              <pre className="whitespace-pre-wrap px-4 py-3 font-sans text-[14px] leading-relaxed text-label">{preview.email.text}</pre>
-              <p className="px-4 py-2.5 text-[13px] text-label-2">The invoice PDF is attached. Replies go to your email.</p>
-            </GroupedSection>
+            <div className="space-y-3">
+              <GroupedSection>
+                <FormRow label="From">
+                  <span className="min-w-0 flex-1 truncate text-right text-[15px] text-label-2">
+                    {preview.from?.gmail ?? "Pramaan (replies come to you)"}
+                  </span>
+                </FormRow>
+                <FormRow label="To" htmlFor="em-to">
+                  <input id="em-to" value={to} onChange={(e) => setTo(e.target.value)} inputMode="email" className={field} />
+                </FormRow>
+                <FormRow label="Cc" htmlFor="em-cc">
+                  <input id="em-cc" value={cc} onChange={(e) => setCc(e.target.value)} inputMode="email" placeholder="Optional" className={field} />
+                </FormRow>
+                <FormRow label="Subject" htmlFor="em-subject">
+                  <input id="em-subject" value={subject} onChange={(e) => setSubject(e.target.value)} className={field} />
+                </FormRow>
+              </GroupedSection>
+              <GroupedSection footer={preview.attachment ? `${preview.attachment} is attached.${preview.from?.gmail ? "" : " Connect Gmail in Settings → Team to send from your own address."}` : undefined}>
+                <textarea
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  rows={10}
+                  aria-label="Message"
+                  className={`${textareaClass} leading-relaxed`}
+                />
+              </GroupedSection>
+            </div>
           )
         )}
       </div>
@@ -400,7 +430,7 @@ export function EmailPreviewSheet({
         <button type="button" onClick={onClose} className={btnSecondary}>
           Cancel
         </button>
-        <button onClick={send} disabled={!preview || sending} className={btnPrimary}>
+        <button onClick={send} disabled={!preview || sending || !to.trim()} className={btnPrimary}>
           {sending && <Spinner />} Send
         </button>
       </SheetFooter>

@@ -40,6 +40,7 @@ model User {
   idempotencyKeys IdempotencyKey[]
   mcpGrants       McpGrant[]
   mcpAccess       McpAccessLog[]
+  drafts          Draft[]
 }
 
 /// A sign-in provider account linked to a user (Google today). `subject` is the provider's stable
@@ -85,8 +86,12 @@ model Firm {
   /// Admins turn this on before anyone can connect an AI assistant (MCP): passages it reads
   /// leave Pramaan. Turning it off disconnects every assistant in the firm.
   aiAssistants    Boolean          @default(false)
+  /// A second admin switch: connected assistants may also create clients, matters and draft
+  /// invoices. Drafts of letters and emails need only aiAssistants (a person still sends them).
+  aiActions       Boolean          @default(false)
   mcpGrants       McpGrant[]
   mcpAccess       McpAccessLog[]
+  drafts          Draft[]
 }
 
 /// A user's role in a firm. Read on every request (never trusted from the token), so a removed
@@ -148,6 +153,7 @@ model Client {
   spaces        Space[]
   invoices      Invoice[]
   payments      Payment[]
+  drafts        Draft[]
 
   @@index([firmId, name])
 }
@@ -186,6 +192,7 @@ model Space {
   expenses     Expense[]
   invoices     Invoice[]
   diaryNotes   DiaryNote[]
+  drafts       Draft[]
 
   @@index([firmId])
   @@index([clientId])
@@ -650,6 +657,7 @@ model McpGrant {
   client     McpClient?     @relation(fields: [clientId], references: [id], onDelete: Cascade)
   tokens     McpToken[]
   access     McpAccessLog[]
+  drafts     Draft[]
 
   @@index([userId, firmId])
   @@index([firmId])
@@ -718,4 +726,49 @@ model RateLimit {
 
   @@id([key, windowStart])
   @@index([windowStart])
+}
+
+/// A letter, email or note being written, by a person or by their AI assistant (origin "ai",
+/// through MCP). Private to its author unless `shared`, which opens a matter's draft to everyone
+/// who can see that matter (to read and edit; sending, deleting and sharing stay with the author).
+/// Nothing is sent on its own: the author presses Send. Assistants may only create and edit drafts.
+model Draft {
+  id                String    @id @default(cuid())
+  firmId            String
+  authorId          String
+  spaceId           String?
+  clientId          String?
+  kind              String    @default("email") // email | letter | note
+  origin            String    @default("user") // user | ai
+  /// Visible to everyone who can see the matter. Only drafts with a matter can be shared.
+  shared            Boolean   @default(false)
+  /// The assistant connection that wrote it (origin "ai"); its label is kept if it's deleted.
+  grantId           String?
+  assistant         String?
+  title             String
+  to                String[]
+  cc                String[]
+  subject           String?
+  body              String    @db.Text
+  /// [{ id, type: "document", documentId } | { id, type: "invoice", invoiceId } |
+  ///  { id, type: "file", key, name, size, contentType }]
+  attachments       Json      @default("[]")
+  /// Documents whose text the draft may quote (for an assistant: what it read in the last hours).
+  /// Deleting any of them redacts the draft, as with chat answers.
+  sourceDocumentIds String[]
+  status            String    @default("draft") // draft | sending | sent
+  sentAt            DateTime?
+  sentFrom          String?
+  /// When the author first opened an assistant's draft (for the "new" mark).
+  seenAt            DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  firm              Firm      @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  author            User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  space             Space?    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  client            Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  grant             McpGrant? @relation(fields: [grantId], references: [id], onDelete: SetNull)
+
+  @@index([firmId, authorId, status, updatedAt])
+  @@index([spaceId, shared])
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { EmptyRow, GroupedSection, Icons, SegmentedControl, Spinner, StatusDot, button } from "../ui";
+import { EmptyRow, GroupedSection, Icons, SegmentedControl, Spinner, StatusDot, btnIcon, button } from "../ui";
 import { useQuickCreate } from "../QuickCreate";
 import { BillingProfileSheet, EmailPreviewSheet } from "./BillingSheets";
 import { api } from "@/lib/matter";
@@ -251,8 +251,10 @@ export default function BillingHome() {
               ) : (
                 invoices.map((inv) => {
                   const st = statusOf(inv);
+                  const sendable = inv.status !== "draft" && inv.status !== "void";
                   return (
-                    <Link key={inv.id} href={`/billing/invoices/${inv.id}`} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-black/[0.02]">
+                    <div key={inv.id} className="flex items-center transition-colors hover:bg-black/[0.02]">
+                    <Link href={`/billing/invoices/${inv.id}`} className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 pr-2">
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[15px] text-label">
                           {inv.client?.name ?? "No client"}
@@ -267,8 +269,21 @@ export default function BillingHome() {
                         <span className="block text-[15px] tabular-nums text-label">{money(inv.total)}</span>
                         {inv.status === "partially_paid" && <span className="block text-[12px] tabular-nums text-label-2">{money(inv.balance)} due</span>}
                       </span>
+                    </Link>
+                    {sendable && (
+                      <button
+                        onClick={() => setEmail({ title: inv.sentAt ? "Send Invoice Again" : "Send Invoice", path: `/billing/invoices/${inv.id}/send` })}
+                        className={`${btnIcon} ${inv.sentAt ? "text-label-3" : "text-brand-600"} hover:bg-black/[0.05]`}
+                        title={inv.sentAt ? `Emailed ${fmtDate(inv.sentAt)}. Send again` : "Email to client"}
+                        aria-label={`Email invoice ${inv.number ?? ""}`}
+                      >
+                        <Icons.Mail className="h-4 w-4" />
+                      </button>
+                    )}
+                    <Link href={`/billing/invoices/${inv.id}`} tabIndex={-1} aria-hidden="true" className="py-3 pl-1 pr-3">
                       <Icons.ChevronRight className="h-4 w-4 shrink-0 text-label-4" />
                     </Link>
+                    </div>
                   );
                 })
               )}

@@ -8,7 +8,8 @@ import { AssistantArt } from "./AssistantArt";
 
 /*
  * Settings → AI assistants (MCP). Admins turn assistants on for the firm (off by default, since
- * passages an assistant reads leave Pramaan). People connect Claude by signing in (OAuth) or with
+ * passages an assistant reads leave Pramaan), and separately let them make changes (add clients,
+ * open matters, draft invoices). Drafts of letters and emails only need assistants on. People connect Claude by signing in (OAuth) or with
  * a token for Claude Code, see and disconnect their connections, and see what was read. Admins
  * see and can disconnect everyone's, and see the whole firm's activity.
  */
@@ -23,6 +24,8 @@ type Connection = {
   lastUsedAt: string | null;
   expiresAt: string | null;
   mine: boolean;
+  /** False for connections made before assistants could save drafts: reconnect to allow it. */
+  canWrite: boolean;
   user: Person;
 };
 type Activity = {
@@ -34,7 +37,7 @@ type Activity = {
   matter: { id: string; name: string | null } | null;
   documents: { id: string; name: string | null; pages: number[] }[];
 };
-type Info = { firm: { name: string; enabled: boolean }; canManage: boolean; connections: Connection[]; activity: Activity[] };
+type Info = { firm: { name: string; enabled: boolean; actions: boolean }; canManage: boolean; connections: Connection[]; activity: Activity[] };
 
 const TOOL_LABEL: Record<string, string> = {
   list_matters: "Listed matters",
@@ -43,7 +46,24 @@ const TOOL_LABEL: Record<string, string> = {
   read_page: "Read a page",
   list_of_dates: "Read the list of dates",
   diary: "Read the diary",
+  list_clients: "Listed clients",
+  list_drafts: "Listed drafts",
+  get_draft: "Opened a draft",
+  create_draft: "Saved a draft",
+  update_draft: "Revised a draft",
+  add_client: "Added a client",
+  create_matter: "Opened a matter",
+  create_invoice: "Drafted an invoice",
 };
+
+/** Guided steps that appear in Claude (prompts). */
+const PROMPTS: [string, string][] = [
+  ["Draft an email", "draft_email"],
+  ["Draft a letter or notice", "draft_letter"],
+  ["Add a client", "new_client"],
+  ["Open a matter", "new_matter"],
+  ["Draft an invoice", "new_invoice"],
+];
 
 const when = (iso: string) => new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 const day = (iso: string) => new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
@@ -94,6 +114,18 @@ export function AssistantsSheet({ onClose }: { onClose: () => void }) {
     }
     await run(() => api("/assistants/settings", { method: "PUT", body: { enabled } }));
     if (!enabled) setCommand(null);
+  }
+
+  async function setActions(actions: boolean) {
+    if (actions) {
+      const ok = await confirm({
+        title: "Let assistants make changes?",
+        message: "Connected assistants can then add clients, open matters and draft invoices, as the person who connected them. They can't delete anything, issue invoices or send email.",
+        confirmLabel: "Allow",
+      });
+      if (!ok) return;
+    }
+    await run(() => api("/assistants/settings", { method: "PUT", body: { actions } }));
   }
 
   async function createToken() {
@@ -147,6 +179,7 @@ export function AssistantsSheet({ onClose }: { onClose: () => void }) {
           {" · "}
           {c.lastUsedAt ? `last used ${when(c.lastUsedAt)}` : "not used yet"}
         </span>
+        {!c.canWrite && c.mine && <span className="block text-[12px] text-[#b25000]">Read only: reconnect to let it save drafts</span>}
       </span>
       <button type="button" onClick={() => disconnect(c)} className={button("destructive", "sm")}>
         Disconnect
@@ -174,13 +207,13 @@ export function AssistantsSheet({ onClose }: { onClose: () => void }) {
                 {!info.firm.enabled
                   ? "Off for this firm. Nothing is shared with assistants."
                   : mine.length
-                    ? `${mine.length === 1 ? "Connected" : `${mine.length} connections`}: reading what you can see, read-only.`
-                    : "Ready to connect. Assistants read what you can see, read-only."}
+                    ? `${mine.length === 1 ? "Connected" : `${mine.length} connections`}: working with what you can see.`
+                    : "Ready to connect. Assistants work with what you can see, as you."}
               </p>
             </div>
             <GroupedSection
               footer={
-                "Assistants such as Claude can list matters, search documents, read pages and read the diary, as the person who connects them and read-only. " +
+                "Assistants such as Claude can list matters, search documents, read pages and the diary, and save drafts to your Drafts, as the person who connects them. They never send email. " +
                 "Passages they read are sent to the assistant and stay there, even if the document is later deleted here."
               }
             >
@@ -192,7 +225,35 @@ export function AssistantsSheet({ onClose }: { onClose: () => void }) {
               ) : (
                 <EmptyRow>{info.firm.enabled ? "Your firm allows AI assistants." : "Your firm's admin hasn't turned on AI assistants."}</EmptyRow>
               )}
+              {info.firm.enabled &&
+                (info.canManage ? (
+                  <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2">
+                    <span className="min-w-0">
+                      <span className="block text-[15px] text-label">Let assistants make changes</span>
+                      <span className="block text-[12px] leading-snug text-label-2">Add clients, open matters, draft invoices. Never delete, issue or send.</span>
+                    </span>
+                    <Toggle checked={info.firm.actions} onChange={setActions} label="Let assistants make changes" />
+                  </div>
+                ) : (
+                  <EmptyRow>{info.firm.actions ? "Assistants may add clients, open matters and draft invoices." : "Assistants can't add clients, matters or invoices here."}</EmptyRow>
+                ))}
             </GroupedSection>
+
+            {info.firm.enabled && (
+              <GroupedSection
+                title="In Claude"
+                footer="Pick one from the + menu in Claude (or type /mcp__pramaan__ in Claude Code). Claude asks for what it needs one step at a time and confirms before saving. Drafts land in Pramaan → Drafts with an AI tag."
+              >
+                <div className="flex flex-wrap gap-1.5 px-4 py-3">
+                  {PROMPTS.filter(([, name]) => info.firm.actions || name.startsWith("draft_")).map(([label, name]) => (
+                    <span key={name} title={`/mcp__pramaan__${name}`} className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#f1ecff] to-[#f8eeff] px-2.5 py-1 text-[13px] text-[#5b3fc4]">
+                      <Icons.Sparkles className="h-3 w-3" />
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              </GroupedSection>
+            )}
 
             {info.firm.enabled && (
               <GroupedSection

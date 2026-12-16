@@ -4,7 +4,7 @@ import { requireAuth } from "../middleware/requireAuth.js";
 import { can, ctx, spaceVisibleWhere, ForbiddenError, type Role } from "../lib/access.js";
 import { bool, NotFoundError, ValidationError } from "../lib/validate.js";
 import { rateLimit } from "../lib/rateLimit.js";
-import { createStaticGrant, revokeGrants } from "../mcp/tokens.js";
+import { WRITE_SCOPE, createStaticGrant, revokeGrants } from "../mcp/tokens.js";
 import { handle } from "./clients.js";
 
 /*
@@ -26,13 +26,14 @@ assistantsRouter.get(
     const admin = isAdmin(c.role);
     const now = new Date();
     const [firm, grants, log] = await Promise.all([
-      prisma.firm.findUniqueOrThrow({ where: { id: c.firmId }, select: { name: true, aiAssistants: true } }),
+      prisma.firm.findUniqueOrThrow({ where: { id: c.firmId }, select: { name: true, aiAssistants: true, aiActions: true } }),
       prisma.mcpGrant.findMany({
         where: { firmId: c.firmId, revokedAt: null, ...(admin ? {} : { userId: c.userId }), tokens: { some: { expiresAt: { gt: now } } } },
         orderBy: { createdAt: "desc" },
         select: {
           id: true,
           label: true,
+          scope: true,
           clientId: true,
           createdAt: true,
           lastUsedAt: true,
@@ -61,10 +62,12 @@ assistantsRouter.get(
     const docName = new Map(docs.map((d) => [d.id, d.name]));
 
     res.json({
-      firm: { name: firm.name, enabled: firm.aiAssistants },
+      firm: { name: firm.name, enabled: firm.aiAssistants, actions: firm.aiActions },
       canManage: admin,
-      connections: grants.map(({ tokens, client, clientId, ...g }) => ({
+      connections: grants.map(({ tokens, client, clientId, scope, ...g }) => ({
         ...g,
+        // Connected before drafts existed: read only until reconnected.
+        canWrite: scope.split(" ").includes(WRITE_SCOPE),
         mine: g.user.id === c.userId,
         kind: clientId ? "oauth" : "token",
         clientHost: client?.kind === "cimd" && clientId ? new URL(clientId).hostname : client?.uri ? new URL(client.uri).hostname : null,
@@ -90,17 +93,27 @@ assistantsRouter.get(
   })
 );
 
-/** The firm's switch. Turning it off disconnects every assistant in the firm at once. */
+/**
+ * The firm's switches: `enabled` (assistants at all; turning it off disconnects every assistant in
+ * the firm at once, and turns actions off) and `actions` (assistants may create clients, matters
+ * and draft invoices; needs `enabled`).
+ */
 assistantsRouter.put(
   "/settings",
   handle(async (req, res) => {
     const c = ctx(req);
     if (!isAdmin(c.role)) throw new ForbiddenError("Only an admin can change this.");
-    const enabled = bool(req.body ?? {}, "enabled");
-    if (enabled === undefined) throw new ValidationError("enabled is required");
-    await prisma.firm.update({ where: { id: c.firmId }, data: { aiAssistants: enabled } });
-    const disconnected = enabled ? 0 : await revokeGrants({ firmId: c.firmId });
-    res.json({ enabled, disconnected });
+    const b = req.body ?? {};
+    const enabled = bool(b, "enabled");
+    const actions = bool(b, "actions");
+    if (enabled === undefined && actions === undefined) throw new ValidationError("enabled or actions is required");
+    const firm = await prisma.firm.findUniqueOrThrow({ where: { id: c.firmId }, select: { aiAssistants: true, aiActions: true } });
+    const on = enabled ?? firm.aiAssistants;
+    if (actions && !on) throw new ValidationError("Turn on AI assistants first.");
+    const data = { aiAssistants: on, aiActions: on ? (actions ?? firm.aiActions) : false };
+    await prisma.firm.update({ where: { id: c.firmId }, data });
+    const disconnected = enabled === false ? await revokeGrants({ firmId: c.firmId }) : 0;
+    res.json({ enabled: data.aiAssistants, actions: data.aiActions, disconnected });
   })
 );
 
