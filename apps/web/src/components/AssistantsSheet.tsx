@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { EmptyRow, FormError, GroupedSection, Icons, Modal, ModalHeader, Spinner, Toggle, button, useConfirm } from "./ui";
 import { api } from "@/lib/matter";
 import { personName } from "@/lib/team";
+import { AssistantArt } from "./AssistantArt";
 
 /*
  * Settings → AI assistants (MCP). Admins turn assistants on for the firm (off by default, since
@@ -164,6 +165,19 @@ export function AssistantsSheet({ onClose }: { onClose: () => void }) {
           </div>
         ) : (
           <>
+            <div className="rounded-[12px] bg-white px-4 pb-4 pt-5 text-center">
+              <AssistantArt
+                state={!info.firm.enabled ? "off" : mine.length ? "connected" : "on"}
+                assistant={!mine[0] ? "Claude" : mine[0].kind === "token" ? "Claude Code" : mine[0].label}
+              />
+              <p className="mt-3 text-[13px] text-label-2">
+                {!info.firm.enabled
+                  ? "Off for this firm. Nothing is shared with assistants."
+                  : mine.length
+                    ? `${mine.length === 1 ? "Connected" : `${mine.length} connections`}: reading what you can see, read-only.`
+                    : "Ready to connect. Assistants read what you can see, read-only."}
+              </p>
+            </div>
             <GroupedSection
               footer={
                 "Assistants such as Claude can list matters, search documents, read pages and read the diary, as the person who connects them and read-only. " +

@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Icons } from "./icons";
 import { Spinner, button } from "./ui";
+import { AssistantArt } from "./AssistantArt";
 
 /*
  * The consent step of an AI assistant's OAuth sign-in (MCP). The API validates the request and
@@ -98,6 +99,7 @@ export default function OAuthConsent() {
 
   return (
     <div className={card}>
+      <AssistantArt state={firm?.enabled ? "on" : "off"} assistant={info.client.name} className="mb-5" />
       <h1 className="text-[22px] font-bold leading-tight tracking-tight text-label">
         Allow <span className="text-brand-600">{info.client.name}</span> to read your matters?
       </h1>

@@ -315,3 +315,33 @@ textarea:focus-visible {
 @keyframes mac-sheet-down {
   to { transform: translateY(100%); }
 }
+
+/*
+ * AI assistant illustration (components/AssistantArt): passages flow from Pramaan to the
+ * assistant along the connector; tiles bob gently out of step; the assistant's glyph twinkles.
+ */
+/* Hidden and centred before each dot's delayed start (and under reduced motion). */
+.assistant-flow {
+  opacity: 0;
+  transform: translateY(-50%);
+  animation: assistant-flow 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite backwards;
+}
+.assistant-bob {
+  animation: assistant-bob 4s ease-in-out infinite;
+}
+.assistant-orbit {
+  animation: assistant-orbit 9s linear infinite;
+}
+@keyframes assistant-flow {
+  0% { left: 0; opacity: 0; transform: translateY(-50%) scale(0.6); }
+  15% { opacity: 1; transform: translateY(-50%) scale(1); }
+  85% { opacity: 1; transform: translateY(-50%) scale(1); }
+  100% { left: calc(100% - 0.5rem); opacity: 0; transform: translateY(-50%) scale(0.6); }
+}
+@keyframes assistant-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes assistant-orbit {
+  to { transform: rotate(360deg); }
+}
