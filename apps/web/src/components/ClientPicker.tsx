@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Icons, Spinner } from "./ui";
+import { Icons, Spinner, usePresence } from "./ui";
 import ClientSheet from "./ClientSheet";
 import { api, type ClientListItem, type ClientRef } from "@/lib/matter";
 
@@ -35,6 +35,7 @@ export default function ClientPicker({
   const [creating, setCreating] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const list = usePresence(open, 160);
 
   // Debounced search while open.
   useEffect(() => {
@@ -155,12 +156,13 @@ export default function ClientPicker({
         )}
       </div>
 
-      {open && (
+      {list.mounted && (
         <ul
           id={listId}
+          data-closing={list.closing || undefined}
           role="listbox"
           aria-label="Clients"
-          className="mt-2 max-h-64 animate-fade-in overflow-y-auto rounded-[12px] bg-white text-left shadow-[0_8px_30px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.08)] [&>*+*]:border-t [&>*+*]:border-separator"
+          className="mac-menu mt-2 max-h-64 origin-top overflow-y-auto rounded-[12px] bg-white text-left shadow-[0_8px_30px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.08)] [&>*+*]:border-t [&>*+*]:border-separator"
         >
           {options.map((o, i) => {
             const isActive = i === active;

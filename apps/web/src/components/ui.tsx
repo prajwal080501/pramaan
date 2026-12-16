@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icons } from "./icons";
 
@@ -54,6 +54,66 @@ function useDismiss(onClose: () => void) {
   }, [onClose]);
 }
 
+/* ---------- Motion: macOS-style enter and exit (classes in globals.css) ---------- */
+
+/**
+ * Keeps a popover mounted while it plays its exit animation: render it while `mounted`, and set
+ * `data-closing={closing || undefined}` on it so `.mac-menu` / `.mac-popover` animate out.
+ */
+export function usePresence(open: boolean, ms = 200) {
+  const [lingering, setLingering] = useState(false);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    setLingering(!open);
+  }
+  useEffect(() => {
+    if (!lingering) return;
+    const t = setTimeout(() => setLingering(false), ms);
+    return () => clearTimeout(t);
+  }, [lingering, ms]);
+  return { mounted: open || lingering, closing: !open && lingering };
+}
+
+/**
+ * Lets a portalled dialog animate out however it is closed (its own buttons, Escape, or the parent
+ * simply no longer rendering it): on unmount, an inert copy is put back on <body> with
+ * `data-closing` and removed when its animation ends.
+ */
+function useExitAnimation(ref: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    return () => {
+      const ghost = node.cloneNode(true) as HTMLElement;
+      // Form values live in properties, not attributes: copy them so fields don't blank as it fades.
+      const from = node.querySelectorAll<HTMLInputElement>("input, textarea, select");
+      const to = ghost.querySelectorAll<HTMLInputElement>("input, textarea, select");
+      from.forEach((el, i) => {
+        to[i].value = el.value;
+        to[i].checked = el.checked;
+      });
+      // Scrolled panels keep their place (read now: cleanup runs before React detaches the node).
+      const all = [node, ...node.querySelectorAll<HTMLElement>("*")];
+      const copies = [ghost, ...ghost.querySelectorAll<HTMLElement>("*")];
+      const scrolled = all.flatMap((el, i) => (el.scrollTop ? [[copies[i], el.scrollTop] as const] : []));
+      queueMicrotask(() => {
+        if (node.isConnected) return; // effects re-run in development, nothing was removed
+        for (const attr of ["role", "aria-modal", "aria-labelledby"]) ghost.removeAttribute(attr);
+        ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+        ghost.setAttribute("aria-hidden", "true");
+        ghost.inert = true;
+        ghost.dataset.closing = "";
+        document.body.appendChild(ghost);
+        for (const [el, top] of scrolled) el.scrollTop = top;
+        const remove = () => ghost.remove();
+        ghost.addEventListener("animationend", (e) => e.target === ghost && remove());
+        setTimeout(remove, 500);
+      });
+    };
+  }, [ref]);
+}
+
 /* ---------- Modal: a sheet rendered on <body>; backdrop click and Escape close it ---------- */
 
 export function Modal({
@@ -66,18 +126,21 @@ export function Modal({
   className?: string;
 }) {
   useDismiss(onClose);
+  const root = useRef<HTMLDivElement>(null);
+  useExitAnimation(root);
 
   // Portal to <body>: an animated or transformed ancestor would otherwise trap the dialog
   // under the sticky toolbar (it creates a new stacking context).
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/25 pt-10 animate-fade-in sm:items-center sm:px-8 sm:py-12"
+      ref={root}
+      className="mac-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/25 pt-10 sm:items-center sm:px-8 sm:py-12"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       role="dialog"
       aria-modal="true"
     >
       <div
-        className={`w-full animate-sheet-in overflow-hidden rounded-t-[14px] bg-white shadow-[0_20px_60px_rgb(0_0_0/0.18),0_0_0_0.5px_rgb(0_0_0/0.08)] sm:rounded-[14px] ${className}`}
+        className={`mac-dialog w-full overflow-hidden rounded-t-[14px] bg-white shadow-[0_20px_60px_rgb(0_0_0/0.18),0_0_0_0.5px_rgb(0_0_0/0.08)] sm:rounded-[14px] ${className}`}
       >
         {children}
       </div>
@@ -149,18 +212,21 @@ function Alert({ options, onClose }: { options: ConfirmOptions; onClose: (ok: bo
   const cancel = useCallback(() => onClose(false), [onClose]);
   useDismiss(cancel);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  useExitAnimation(root);
   // Focus the safe choice, so Return never confirms a destructive action by accident.
   useEffect(() => cancelRef.current?.focus(), []);
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/25 p-6 animate-fade-in"
+      ref={root}
+      className="mac-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-black/25 p-6"
       onMouseDown={(e) => e.target === e.currentTarget && cancel()}
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="alert-title"
     >
-      <div className="w-full max-w-[290px] animate-alert-in overflow-hidden rounded-[14px] bg-white/95 text-center shadow-[0_20px_60px_rgb(0_0_0/0.2)] backdrop-blur-xl">
+      <div className="mac-alert w-full max-w-[290px] overflow-hidden rounded-[14px] bg-white/95 text-center shadow-[0_20px_60px_rgb(0_0_0/0.2)] backdrop-blur-xl">
         <div className="px-5 pb-4 pt-5">
           <h2 id="alert-title" className="text-[17px] font-semibold leading-snug text-label">
             {options.title}

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Icons } from "./icons";
-import { Modal, ModalHeader } from "./ui";
+import { Modal, ModalHeader, usePresence } from "./ui";
 
 type SummaryState =
   | { status: "loading" | "generating" }
@@ -80,6 +80,7 @@ function SummaryTip({ spaceId, docId }: { spaceId: string; docId: string }) {
   }, [spaceId, docId]);
 
   const busy = state.status === "loading" || state.status === "generating";
+  const tip = usePresence(open);
 
   return (
     <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-col items-start sm:left-4 sm:right-auto">
@@ -93,8 +94,12 @@ function SummaryTip({ spaceId, docId }: { spaceId: string; docId: string }) {
         About this document
       </button>
 
-      {open && (
-        <div role="tooltip" className="pointer-events-auto relative mt-2.5 w-full max-w-md origin-top-left animate-tip-in sm:w-[26rem]">
+      {tip.mounted && (
+        <div
+          role="tooltip"
+          data-closing={tip.closing || undefined}
+          className="mac-popover pointer-events-auto relative mt-2.5 w-full max-w-md origin-[1.9rem_0] sm:w-[26rem]"
+        >
           <span aria-hidden className="absolute -top-1.5 left-6 h-3 w-3 rotate-45 rounded-[2px] bg-white" />
           <div className="relative overflow-hidden rounded-[18px] bg-white p-4 shadow-[0_18px_50px_rgb(0_0_0/0.28)]">
             <div className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-brand-500/10 blur-2xl" />

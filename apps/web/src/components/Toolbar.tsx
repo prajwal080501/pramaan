@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { FormError, GroupedSection, Icons, Modal, ModalHeader, SheetFooter, Spinner, Toggle, btnPrimary, btnSecondary, rowInputClass } from "./ui";
+import { FormError, GroupedSection, Icons, Modal, ModalHeader, SheetFooter, Spinner, Toggle, btnPrimary, btnSecondary, rowInputClass, usePresence } from "./ui";
 import { KIND_LABEL, api, formatDue, isOverdue, type UpcomingReminder } from "@/lib/matter";
 import { ROLE_LABEL, type Me } from "@/lib/team";
 import { TeamSheet } from "./TeamSheet";
@@ -46,6 +46,7 @@ export function RemindersBell() {
     };
   }, [open]);
 
+  const pop = usePresence(open);
   const overdue = data?.overdue ?? 0;
   const list = data?.reminders ?? [];
 
@@ -65,8 +66,10 @@ export function RemindersBell() {
           </span>
         )}
       </button>
-      {open && (
-        <div className="absolute right-0 top-10 z-50 w-[min(22rem,calc(100vw-2rem))] origin-top-right animate-alert-in overflow-hidden rounded-[14px] bg-white/95 shadow-[0_12px_40px_rgb(0_0_0/0.16),0_0_0_0.5px_rgb(0_0_0/0.08)] backdrop-blur-xl">
+      {pop.mounted && (
+        <div
+          data-closing={pop.closing || undefined}
+          className="mac-popover absolute right-0 top-10 z-50 w-[min(22rem,calc(100vw-2rem))] origin-top-right overflow-hidden rounded-[14px] bg-white/95 shadow-[0_12px_40px_rgb(0_0_0/0.16),0_0_0_0.5px_rgb(0_0_0/0.08)] backdrop-blur-xl">
           <div className="border-b border-separator px-4 py-3">
             <p className="text-[15px] font-semibold text-label">Reminders</p>
             <p className="text-[12px] text-label-2">Overdue and the next 14 days</p>

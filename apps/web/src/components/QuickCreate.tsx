@@ -4,7 +4,7 @@ import { useMe } from "./MeProvider";
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Icons, btnIcon } from "./ui";
+import { Icons, btnIcon, usePresence } from "./ui";
 import CreateSpaceModal from "./CreateSpaceModal";
 import ClientSheet from "./ClientSheet";
 import { PaymentSheet } from "./billing/BillingSheets";
@@ -134,6 +134,7 @@ export function NewMenu() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLButtonElement>(null);
+  const menu = usePresence(open);
 
   useEffect(() => {
     if (!open) return;
@@ -179,11 +180,12 @@ export function NewMenu() {
       >
         <Icons.Plus className="h-[18px] w-[18px]" strokeWidth={2.2} />
       </button>
-      {open && (
+      {menu.mounted && (
         <div
           role="menu"
           onKeyDown={onMenuKey}
-          className="absolute right-0 top-full z-50 mt-1.5 w-60 animate-fade-in rounded-[12px] bg-white/95 p-1 shadow-[0_10px_30px_rgb(0_0_0/0.15),0_0_0_0.5px_rgb(0_0_0/0.1)] backdrop-blur-xl"
+          data-closing={menu.closing || undefined}
+          className="mac-menu absolute right-0 top-full z-50 mt-1.5 w-60 origin-top-right rounded-[12px] bg-white/95 p-1 shadow-[0_10px_30px_rgb(0_0_0/0.15),0_0_0_0.5px_rgb(0_0_0/0.1)] backdrop-blur-xl"
         >
           {items.map((it, i) => (
             <button

@@ -229,3 +229,89 @@ textarea:focus-visible {
     display: none;
   }
 }
+
+/*
+ * macOS motion for transient surfaces. Each opens from where it came from and leaves quickly:
+ * menus fade (NSMenu), popovers grow from their anchor with a little spring (NSPopover),
+ * dialogs zoom in and settle, and on phones sheets rise from the bottom. `data-closing` is set by
+ * usePresence (popovers) or on the leaving copy of a dialog (useExitAnimation in components/ui).
+ * Unlayered on purpose: these beat Tailwind's animate-* utilities.
+ */
+.mac-menu {
+  animation: mac-menu-in 0.14s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.mac-menu[data-closing] {
+  animation: mac-menu-out 0.2s ease-out both;
+  pointer-events: none;
+}
+.mac-popover {
+  animation: mac-popover-in 0.32s cubic-bezier(0.34, 1.32, 0.64, 1) both;
+}
+.mac-popover[data-closing] {
+  animation: mac-popover-out 0.16s cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+.mac-backdrop {
+  animation: mac-fade-in 0.22s ease-out both;
+}
+.mac-backdrop[data-closing] {
+  animation: mac-fade-out 0.2s ease-in both;
+  pointer-events: none;
+}
+.mac-dialog {
+  animation: mac-sheet-up 0.42s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+[data-closing] .mac-dialog {
+  animation: mac-sheet-down 0.2s cubic-bezier(0.4, 0, 1, 1) both;
+}
+@media (min-width: 40rem) {
+  .mac-dialog {
+    animation: mac-dialog-in 0.34s cubic-bezier(0.34, 1.26, 0.64, 1) both;
+  }
+  [data-closing] .mac-dialog {
+    animation: mac-dialog-out 0.18s cubic-bezier(0.4, 0, 1, 1) both;
+  }
+}
+.mac-alert {
+  animation: mac-alert-in 0.3s cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+[data-closing] .mac-alert {
+  animation: mac-dialog-out 0.16s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@keyframes mac-fade-in {
+  from { opacity: 0; }
+}
+@keyframes mac-fade-out {
+  to { opacity: 0; }
+}
+@keyframes mac-menu-in {
+  from { opacity: 0; transform: scale(0.97); }
+}
+@keyframes mac-menu-out {
+  to { opacity: 0; }
+}
+@keyframes mac-popover-in {
+  from { opacity: 0; transform: scale(0.88); }
+  40% { opacity: 1; }
+}
+@keyframes mac-popover-out {
+  to { opacity: 0; transform: scale(0.94); }
+}
+@keyframes mac-dialog-in {
+  from { opacity: 0; transform: scale(0.92); }
+  50% { opacity: 1; }
+}
+@keyframes mac-dialog-out {
+  to { opacity: 0; transform: scale(0.95); }
+}
+@keyframes mac-alert-in {
+  from { opacity: 0; transform: scale(1.12); }
+  50% { opacity: 1; }
+}
+@keyframes mac-sheet-up {
+  from { transform: translateY(100%); }
+}
+@keyframes mac-sheet-down {
+  to { transform: translateY(100%); }
+}
