@@ -10,13 +10,11 @@ import {
   verifyToken,
   signGmailTicket,
   verifyGmailTicket,
-  signMcpToken,
-  MCP_TOKEN_DAYS,
 } from "../lib/auth.js";
 import { disconnectGmail, saveGmailSender } from "../lib/gmail.js";
 import { ValidationError, bool, defined, timezone } from "../lib/validate.js";
 import { ALL_DAY_HOUR, syncAlerts, zonedTime } from "../lib/reminders.js";
-import { requireAuth, requireUser } from "../middleware/requireAuth.js";
+import { requireUser } from "../middleware/requireAuth.js";
 import { createFirmFor, permissions, resolveCtx } from "../lib/access.js";
 import { exchangeCode, googleConfigured, safeNext, signInWithGoogle, startGoogleAuth, verifyGoogleIdToken } from "../lib/google.js";
 import { NotFoundError } from "../lib/validate.js";
@@ -271,15 +269,6 @@ authRouter.get("/me", requireUser, async (req, res) => {
     return;
   }
   res.json(me);
-});
-
-/**
- * A token to connect an AI assistant to /api/mcp as this user (read-only tools). Only a real
- * session can ask for one: an MCP token has an audience, so it is not accepted here.
- */
-authRouter.post("/mcp-token", requireAuth, async (req, res) => {
-  const token = await signMcpToken(req.session!.userId, req.session!.email);
-  res.json({ token, expiresInDays: MCP_TOKEN_DAYS });
 });
 
 /** Work in another firm the user belongs to. */

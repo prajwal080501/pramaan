@@ -38,6 +38,8 @@ model User {
   timeEntries     TimeEntry[]
   invitationsSent Invitation[]
   idempotencyKeys IdempotencyKey[]
+  mcpGrants       McpGrant[]
+  mcpAccess       McpAccessLog[]
 }
 
 /// A sign-in provider account linked to a user (Google today). `subject` is the provider's stable
@@ -80,6 +82,11 @@ model Firm {
   invoices        Invoice[]
   payments        Payment[]
   diaryNotes      DiaryNote[]
+  /// Admins turn this on before anyone can connect an AI assistant (MCP): passages it reads
+  /// leave Pramaan. Turning it off disconnects every assistant in the firm.
+  aiAssistants    Boolean          @default(false)
+  mcpGrants       McpGrant[]
+  mcpAccess       McpAccessLog[]
 }
 
 /// A user's role in a firm. Read on every request (never trusted from the token), so a removed
@@ -606,4 +613,109 @@ model DiaryNote {
   @@index([firmId, date])
   @@index([spaceId, date])
   @@index([reminderId])
+}
+
+/// An OAuth client of the MCP server (src/mcp): a Client ID Metadata Document, whose id is the
+/// document's https URL (fetched and cached), or a dynamically registered client. Public clients
+/// only: no secrets, PKCE protects the code.
+model McpClient {
+  id           String        @id
+  kind         String // cimd | dcr
+  name         String
+  uri          String?
+  redirectUris String[]
+  fetchedAt    DateTime      @default(now())
+  createdAt    DateTime      @default(now())
+  grants       McpGrant[]
+  codes        McpAuthCode[]
+}
+
+/// One connected assistant, as the user sees it and can disconnect it: through OAuth (clientId)
+/// or a token made in Settings (clientId null). Acts as `userId` in `firmId` only; every request
+/// still checks the membership and the firm's aiAssistants switch.
+model McpGrant {
+  id         String         @id @default(cuid())
+  userId     String
+  firmId     String
+  clientId   String?
+  label      String
+  scope      String
+  /// The MCP server URL the tokens are for (RFC 8707 audience).
+  resource   String
+  createdAt  DateTime       @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  firm       Firm           @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  client     McpClient?     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  tokens     McpToken[]
+  access     McpAccessLog[]
+
+  @@index([userId, firmId])
+  @@index([firmId])
+}
+
+/// Opaque bearer tokens; only their sha256 is stored. Refresh tokens rotate: presenting one that
+/// was already used revokes the whole grant (it was copied).
+model McpToken {
+  id        String    @id @default(cuid())
+  grantId   String
+  kind      String // access | refresh
+  hash      String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  grant     McpGrant  @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId])
+  @@index([expiresAt])
+}
+
+/// An authorization code (sha256), redeemable once, for two minutes, with the PKCE verifier.
+model McpAuthCode {
+  hash          String    @id
+  clientId      String
+  userId        String
+  firmId        String
+  redirectUri   String
+  codeChallenge String
+  scope         String
+  resource      String
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+  client        McpClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+/// What an assistant read: tool, matter, and which document pages it was sent (ids and page
+/// numbers only, never text), so a firm can see what has left Pramaan.
+model McpAccessLog {
+  id        String    @id @default(cuid())
+  firmId    String
+  userId    String
+  grantId   String?
+  tool      String
+  spaceId   String?
+  /// [{ documentId, page }] of passages sent.
+  sources   Json      @default("[]")
+  createdAt DateTime  @default(now())
+  firm      Firm      @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grant     McpGrant? @relation(fields: [grantId], references: [id], onDelete: SetNull)
+
+  @@index([firmId, createdAt])
+  @@index([userId, createdAt])
+}
+
+/// Fixed-window request counters (lib/rateLimit.ts), in Postgres so limits hold across
+/// serverless instances. Old windows are deleted by the scheduled work.
+model RateLimit {
+  key         String
+  windowStart DateTime
+  count       Int      @default(0)
+
+  @@id([key, windowStart])
+  @@index([windowStart])
 }

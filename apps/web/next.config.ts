@@ -14,9 +14,15 @@ const nextConfig: NextConfig = {
     JWT_SECRET: process.env.JWT_SECRET ?? "",
   },
   // The browser only ever talks to Next; /api/* is forwarded to the Express API.
-  // Keeps the auth cookie same-origin and avoids CORS.
+  // Keeps the auth cookie same-origin and avoids CORS. The OAuth discovery documents for AI
+  // assistants (MCP) must sit at the site root, so those two .well-known paths go there too.
   async rewrites() {
-    return [{ source: "/api/:path*", destination: `${API_URL}/api/:path*` }];
+    return [
+      { source: "/api/:path*", destination: `${API_URL}/api/:path*` },
+      { source: "/.well-known/oauth-protected-resource/:path*", destination: `${API_URL}/.well-known/oauth-protected-resource/:path*` },
+      { source: "/.well-known/oauth-protected-resource", destination: `${API_URL}/.well-known/oauth-protected-resource` },
+      { source: "/.well-known/oauth-authorization-server", destination: `${API_URL}/.well-known/oauth-authorization-server` },
+    ];
   },
   cacheComponents: true,
   partialPrefetching: true,

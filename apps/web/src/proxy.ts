@@ -23,9 +23,14 @@ export async function proxy(request: NextRequest) {
     return signedIn ? NextResponse.redirect(new URL("/dashboard", request.url)) : NextResponse.next();
   }
 
-  return signedIn ? NextResponse.next() : NextResponse.redirect(new URL("/login", request.url));
+  if (signedIn) return NextResponse.next();
+  const login = new URL("/login", request.url);
+  // An AI assistant's sign-in (OAuth consent) comes back to the same request after login.
+  if (pathname.startsWith("/oauth/")) login.searchParams.set("next", pathname + request.nextUrl.search);
+  return NextResponse.redirect(login);
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"],
+  // .well-known: OAuth discovery for AI assistants, forwarded to the API (next.config.ts).
+  matcher: ["/((?!api|\\.well-known|_next/static|_next/image|favicon.ico).*)"],
 };

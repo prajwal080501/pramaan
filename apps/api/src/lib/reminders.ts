@@ -4,6 +4,8 @@ import { escapeHtml, sendEmail } from "./email.js";
 import { markReadyFollowUps } from "./billing/followups.js";
 import { cleanIdempotencyKeys } from "../middleware/idempotency.js";
 import { runMorningBriefs } from "./diary/brief.js";
+import { cleanRateLimits } from "./rateLimit.js";
+import { cleanMcpTokens } from "../mcp/tokens.js";
 import { retryPendingDocuments } from "../ingest/pipeline.js";
 
 type Tx = Prisma.TransactionClient;
@@ -207,6 +209,8 @@ export async function runScheduledWork(now = new Date()) {
     part("Morning briefs", runMorningBriefs(now)),
     part("Idempotency cleanup", cleanIdempotencyKeys()),
     part("Document retry", retryPendingDocuments({ now })),
+    part("Rate-limit cleanup", cleanRateLimits(now)),
+    part("Assistant token cleanup", cleanMcpTokens(now)),
   ]);
   const result = { alerts, followUpsReady: followUps?.ready ?? null, briefs, documentsRetried: documents };
   if (alerts || followUps?.ready || briefs || documents) console.log("Scheduled work:", JSON.stringify(result));

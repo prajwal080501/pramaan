@@ -9,6 +9,7 @@ import { ConflictError, NotFoundError, ValidationError, email as emailField, one
 import { escapeHtml, sendEmail } from "../lib/email.js";
 import { sendViaGmail } from "../lib/gmail.js";
 import { handle } from "./clients.js";
+import { appUrl } from "../lib/appUrl.js";
 
 /**
  * The firm's team: members and their roles, and email invitations. Reading the team is open to
@@ -24,7 +25,6 @@ teamRouter.use(requireAuth);
 const INVITE_DAYS = 7;
 export const ROLE_LABEL: Record<Role, string> = { admin: "Admin", lawyer: "Lawyer", staff: "Staff", accounts: "Accounts" };
 
-const appUrl = () => (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
 const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
 const newToken = () => randomBytes(32).toString("base64url");
 

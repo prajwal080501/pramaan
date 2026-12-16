@@ -15,6 +15,9 @@ import { diaryDay } from "../lib/diary/day.js";
  *
  * No tool calls an LLM. search_documents embeds the query (as chat does) and runs the same
  * hybrid search; the assistant reads the passages and writes the answer itself.
+ *
+ * Every call is written to McpAccessLog: which tool, which matter, and which document pages were
+ * sent (ids and page numbers, never text), so the firm can see what has left Pramaan.
  */
 
 const INSTRUCTIONS = `Pramaan holds a law firm's matters (cases), their documents, hearings and diary.
@@ -49,7 +52,13 @@ function source(p: { docName: string; documentId: string; page: number | null; h
   return `<source doc="${attr(p.docName)}" documentId="${p.documentId}" page="${p.page ?? "unknown"}"${heading}>\n${body}\n</source>`;
 }
 
-export function createPramaanServer(c: Ctx) {
+/** Who is calling: the user's context in the grant's firm, and the grant (connection). */
+export type McpSession = { ctx: Ctx; grantId: string };
+type Sent = { documentId: string; page: number | null };
+/** What a tool sent, for the access log. */
+type Note = (spaceId: string | null, sources?: Sent[]) => void;
+
+export function createPramaanServer({ ctx: c, grantId }: McpSession) {
   const server = new McpServer({ name: "pramaan", version: "0.1.0" }, { instructions: INSTRUCTIONS });
 
   /** Register a read-only tool that needs `action`; errors come back as tool errors, not crashes. */
@@ -57,7 +66,7 @@ export function createPramaanServer(c: Ctx) {
     name: string,
     action: Action,
     config: { title: string; description: string; inputSchema: S },
-    run: (args: z.infer<S>) => Promise<ToolResult>
+    run: (args: z.infer<S>, note: Note) => Promise<ToolResult>
   ) {
     server.registerTool(
       name,
@@ -66,8 +75,16 @@ export function createPramaanServer(c: Ctx) {
       { ...config, inputSchema: config.inputSchema as z.ZodObject, annotations: { readOnlyHint: true, openWorldHint: false } },
       async (args: Record<string, unknown>) => {
         if (!can(c.role, action)) return fail("Your role in this firm can't do this.");
+        let spaceId: string | null = null;
+        let sources: Sent[] = [];
         try {
-          return await run(args as z.infer<S>);
+          const result = await run(args as z.infer<S>, (s, sent = []) => {
+            spaceId = s;
+            sources = sent;
+          });
+          // Logged before the result is returned: if the log can't be written, nothing is sent.
+          await prisma.mcpAccessLog.create({ data: { firmId: c.firmId, userId: c.userId, grantId, tool: name, spaceId, sources } });
+          return result;
         } catch (err) {
           if (err instanceof ToolError) return fail(err.message);
           console.error(`MCP tool ${name} failed:`, err);
@@ -132,8 +149,9 @@ export function createPramaanServer(c: Ctx) {
       description: "One matter's details: client, court, judge, parties, open hearings and deadlines, and its documents (current versions).",
       inputSchema: z.object({ matterId: id }),
     },
-    async ({ matterId }) => {
+    async ({ matterId }, note) => {
       await visibleMatter(c, matterId);
+      note(matterId);
       const space = await prisma.space.findUniqueOrThrow({
         where: { id: matterId },
         select: {
@@ -189,8 +207,9 @@ export function createPramaanServer(c: Ctx) {
         limit: z.number().int().min(1).max(12).optional().describe("Passages to return (default 6)"),
       }),
     },
-    async ({ matterId, query, limit = 6 }) => {
+    async ({ matterId, query, limit = 6 }, record) => {
       await visibleMatter(c, matterId);
+      record(matterId);
       if ((await countSearchableChunks(matterId)) === 0) return text("This matter has no searchable documents yet.");
       // If the embedding call fails, exact-word search still answers (it runs only in Postgres).
       let found: RetrievalResult;
@@ -205,6 +224,7 @@ export function createPramaanServer(c: Ctx) {
       const { semantic, keyword } = found;
       const hits = reciprocalRankFusion(semantic, keyword).slice(0, limit);
       if (!hits.length) return text(note + "No passages matched.");
+      record(matterId, hits.map((h) => ({ documentId: h.documentId, page: h.pageNumber })));
       if (semantic.length && semantic[0].score < MIN_SIMILARITY && !keyword.length) note += "These are weak matches: the documents may not cover this.\n\n";
       return text(note + hits.map((h) => source({ docName: h.docName, documentId: h.documentId, page: h.pageNumber, heading: h.heading, content: h.content })).join("\n\n"));
     }
@@ -218,8 +238,9 @@ export function createPramaanServer(c: Ctx) {
       description: "The full text of one page of a document in a matter (its current version). Use it to read around a passage search_documents found.",
       inputSchema: z.object({ matterId: id, documentId: id, page: z.number().int().min(1).max(100000) }),
     },
-    async ({ matterId, documentId, page }) => {
+    async ({ matterId, documentId, page }, note) => {
       await visibleMatter(c, matterId);
+      note(matterId);
       const doc = await prisma.document.findFirst({
         where: { id: documentId, spaceId: matterId },
         select: { id: true, name: true, parseStatus: true, supersededAt: true, versionGroupId: true },
@@ -242,6 +263,7 @@ export function createPramaanServer(c: Ctx) {
       if (!chunks.length) {
         throw new ToolError(pages && page > pages ? `The document has ${pages} pages.` : `No text on page ${page}.`);
       }
+      note(matterId, [{ documentId, page }]);
       const content = chunks.map((ch) => (ch.heading ? `${ch.heading}\n${ch.content}` : ch.content)).join("\n\n");
       return text(`${source({ docName: doc.name, documentId, page, content })}${pages ? `\n\n(Page ${page} of ${pages}.)` : ""}`);
     }
@@ -255,8 +277,9 @@ export function createPramaanServer(c: Ctx) {
       description: "A matter's chronology: hearings, deadlines, recorded outcomes and dated events, oldest first, with the document and page each came from.",
       inputSchema: z.object({ matterId: id }),
     },
-    async ({ matterId }) => {
+    async ({ matterId }, note) => {
       await visibleMatter(c, matterId);
+      note(matterId);
       return json(await buildChronology(matterId, c.timeZone));
     }
   );
@@ -282,9 +305,10 @@ export function createPramaanServer(c: Ctx) {
   return server;
 }
 
-/** The Pramaan context the HTTP route put on the request, for the factory. */
-export function ctxFrom(req: McpRequestContext): Ctx {
-  const c = req.authInfo?.extra?.ctx as Ctx | undefined;
-  if (!c) throw new Error("MCP request without a verified user");
-  return c;
+/** The session the HTTP route verified and put on the request, for the factory. */
+export function sessionFrom(req: McpRequestContext): McpSession {
+  const ctx = req.authInfo?.extra?.ctx as Ctx | undefined;
+  const grantId = req.authInfo?.extra?.grantId as string | undefined;
+  if (!ctx || !grantId) throw new Error("MCP request without a verified user");
+  return { ctx, grantId };
 }

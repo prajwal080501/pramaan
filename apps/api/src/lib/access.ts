@@ -107,6 +107,16 @@ export async function resolveCtx(userId: string, email: string): Promise<Ctx | n
   return { userId, email, firmId: m.firmId, role: m.role as Role, timeZone: user.timezone };
 }
 
+/** The user's context in one given firm (an AI assistant's grant is tied to a firm), or null if they left it. */
+export async function resolveCtxInFirm(userId: string, firmId: string): Promise<Ctx | null> {
+  const m = await prisma.membership.findUnique({
+    where: { firmId_userId: { firmId, userId } },
+    select: { role: true, user: { select: { email: true, timezone: true } } },
+  });
+  if (!m) return null;
+  return { userId, email: m.user.email, firmId, role: m.role as Role, timeZone: m.user.timezone };
+}
+
 /** A user, a new firm, and their admin membership, in one transaction. */
 export async function createFirmFor(tx: Prisma.TransactionClient, userId: string, name: string) {
   const firm = await tx.firm.create({ data: { name } });

@@ -7,6 +7,7 @@ import { FormError, GroupedSection, Icons, Modal, ModalHeader, SheetFooter, Spin
 import { KIND_LABEL, api, formatDue, isOverdue, type UpcomingReminder } from "@/lib/matter";
 import { ROLE_LABEL, type Me } from "@/lib/team";
 import { TeamSheet } from "./TeamSheet";
+import { AssistantsSheet } from "./AssistantsSheet";
 import { VOICE_LANGS, setVoiceLang, useSpeechSupported, useVoiceLang } from "./diary/VoiceButton";
 
 export type { Me };
@@ -108,68 +109,6 @@ export function RemindersBell() {
 
 /* ---------- Settings sheet: time zone and email reminders ---------- */
 
-/**
- * Connect an AI assistant (Claude Code, Claude Desktop) to Pramaan's MCP server as this user.
- * The token is shown once; the server only reads, and sees what the user sees.
- */
-function AssistantSection() {
-  const [command, setCommand] = useState<{ text: string; days: number } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [error, setError] = useState("");
-
-  async function create() {
-    setBusy(true);
-    setError("");
-    try {
-      const { token, expiresInDays } = await api<{ token: string; expiresInDays: number }>("/auth/mcp-token", { method: "POST" });
-      const url = new URL("/api/mcp", window.location.origin).toString();
-      setCommand({ text: `claude mcp add --transport http pramaan ${url} --header "Authorization: Bearer ${token}"`, days: expiresInDays });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create a token");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <GroupedSection
-      title="AI assistant"
-      footer={
-        command
-          ? `Run this in a terminal to add Pramaan to Claude Code. It works for ${command.days} days and is shown only once. Anyone with it can read your matters as you, so keep it private.`
-          : "Lets Claude list your matters, search their documents and read your diary, as you and read-only. Passages it reads are sent to the assistant."
-      }
-    >
-      {command ? (
-        <div className="space-y-2 px-4 py-3">
-          <textarea
-            readOnly
-            value={command.text}
-            rows={4}
-            onFocus={(e) => e.currentTarget.select()}
-            className="w-full resize-none rounded-[8px] bg-fill-2 p-2.5 font-mono text-[12px] leading-snug text-label"
-            aria-label="Command to connect Claude Code"
-          />
-          <button
-            type="button"
-            onClick={() => navigator.clipboard.writeText(command.text).then(() => setCopied(true))}
-            className="text-[15px] text-brand-600 hover:text-brand-800"
-          >
-            {copied ? "Copied" : "Copy command"}
-          </button>
-        </div>
-      ) : (
-        <button type="button" onClick={create} disabled={busy} className="flex min-h-11 w-full items-center gap-2 px-4 text-left text-[15px] text-brand-600 hover:bg-black/[0.03] disabled:opacity-50">
-          {busy && <Spinner />}
-          Connect Claude…
-        </button>
-      )}
-      {error && <p className="px-4 pb-3 text-[13px] text-sys-red">{error}</p>}
-    </GroupedSection>
-  );
-}
-
 /** Aliases (Asia/Calcutta and Asia/Kolkata) resolve to one name. */
 function canonical(zone: string): string {
   try {
@@ -197,6 +136,7 @@ export function SettingsSheet({
   gmailNotice?: { ok: boolean; message: string } | null;
 }) {
   const [showTeam, setShowTeam] = useState(!!gmailNotice);
+  const [showAssistants, setShowAssistants] = useState(false);
   const [timezone, setTimezone] = useState(me.timezone);
   const [emailReminders, setEmailReminders] = useState(me.emailReminders);
   const [morningBrief, setMorningBrief] = useState(me.morningBrief);
@@ -231,6 +171,7 @@ export function SettingsSheet({
   }
 
   if (showTeam) return <TeamSheet gmailNotice={gmailNotice} onClose={() => setShowTeam(false)} />;
+  if (showAssistants) return <AssistantsSheet onClose={() => setShowAssistants(false)} />;
 
   return (
     <Modal onClose={onClose} className="max-w-md">
@@ -300,7 +241,18 @@ export function SettingsSheet({
               </label>
             )}
           </GroupedSection>
-          <AssistantSection />
+          {me.firm && (
+            <GroupedSection>
+              <button type="button" onClick={() => setShowAssistants(true)} className="flex min-h-11 w-full items-center gap-3 px-4 py-1.5 text-left hover:bg-black/[0.03]">
+                <Icons.Sparkles className="h-[18px] w-[18px] text-brand-600" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] text-label">AI assistants</span>
+                  <span className="block text-[12px] text-label-2">Connect Claude to your matters, read-only</span>
+                </span>
+                <Icons.ChevronRight className="h-4 w-4 text-label-3" />
+              </button>
+            </GroupedSection>
+          )}
           <GroupedSection>
             <button
               type="button"

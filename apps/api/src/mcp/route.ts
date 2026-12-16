@@ -2,21 +2,29 @@ import type { Request, Response, NextFunction } from "express";
 import { Router } from "express";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
-import { verifyMcpToken } from "../lib/auth.js";
-import { resolveCtx } from "../lib/access.js";
-import { createPramaanServer, ctxFrom } from "./server.js";
+import { hit, tooMany } from "../lib/rateLimit.js";
+import { createPramaanServer, sessionFrom } from "./server.js";
+import { SCOPE, resourceMetadataUrl, verifyAccessToken } from "./tokens.js";
 
 /*
  * POST /api/mcp: Pramaan as an MCP server (Streamable HTTP, stateless: a fresh server per
- * request, so it runs the same on Vercel). Callers send `Authorization: Bearer <MCP token>` from
- * POST /api/auth/mcp-token. The token says who they are; firm, role and visibility are read from
- * the database on every request, like requireAuth, so removing someone takes effect at once.
+ * request, so it runs the same on Vercel). Callers send `Authorization: Bearer <token>`: an OAuth
+ * access token, or a token made in Settings. verifyAccessToken checks it is live, issued for this
+ * endpoint, in a firm that allows assistants, for someone still in that firm; the role is read
+ * from the database on every request, like requireAuth.
+ *
+ * Without a valid token the answer is 401 with a WWW-Authenticate challenge naming our Protected
+ * Resource Metadata, which is how OAuth-capable clients find the sign-in flow (RFC 9728).
  */
 
-const handler = createMcpHandler((req) => createPramaanServer(ctxFrom(req)), {
+const handler = createMcpHandler((req) => createPramaanServer(sessionFrom(req)), {
   onerror: (err) => console.error("MCP:", err.message),
 });
 const serve = toNodeHandler(handler);
+
+/** Per connection, and per person across all their connections. */
+const PER_GRANT = { limit: 60, windowSeconds: 60 };
+const PER_USER = { limit: 600, windowSeconds: 3600 };
 
 declare module "express-serve-static-core" {
   interface Request {
@@ -25,23 +33,28 @@ declare module "express-serve-static-core" {
   }
 }
 
+function challenge(res: Response, status: 401 | 403, error: string, description: string) {
+  const params = [`resource_metadata="${resourceMetadataUrl()}"`, `scope="${SCOPE}"`];
+  if (error) params.unshift(`error="${error}"`, `error_description="${description}"`);
+  res.status(status).set("WWW-Authenticate", `Bearer ${params.join(", ")}`).json({ error: error || "unauthorized", error_description: description });
+}
+
 async function requireMcpToken(req: Request, res: Response, next: NextFunction) {
   const header = req.get("Authorization");
   const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  const session = token ? await verifyMcpToken(token) : null;
-  if (!session) {
-    res
-      .status(401)
-      .set("WWW-Authenticate", 'Bearer realm="pramaan"')
-      .json({ error: "Create a token in Pramaan (Settings → Connect an AI assistant) and send it as a Bearer token." });
-    return;
+  if (!token) return challenge(res, 401, "", "Sign in to Pramaan to connect this assistant.");
+  const v = await verifyAccessToken(token);
+  if (!v.ok) {
+    if (v.reason === "disabled") return challenge(res, 403, "access_denied", "Your firm has turned off AI assistants.");
+    return challenge(res, 401, "invalid_token", "The token is invalid, expired or disconnected.");
   }
-  const c = await resolveCtx(session.userId, session.email);
-  if (!c) {
-    res.status(403).json({ error: "You're not part of a firm." });
-    return;
+  try {
+    const [g, u] = await Promise.all([hit(`mcp-grant:${v.grantId}`, PER_GRANT), hit(`mcp-user:${v.ctx.userId}`, PER_USER)]);
+    if (!g.ok || !u.ok) return tooMany(res, Math.max(g.ok ? 0 : g.retryAfter, u.ok ? 0 : u.retryAfter), "Too many requests from this assistant. Try again shortly.");
+  } catch (err) {
+    console.error("MCP rate limit failed:", err instanceof Error ? err.message : err);
   }
-  req.auth = { token, clientId: session.userId, scopes: [], expiresAt: session.expiresAt, extra: { ctx: c } };
+  req.auth = { token, clientId: v.grantId, scopes: [SCOPE], expiresAt: v.expiresAt, extra: { ctx: v.ctx, grantId: v.grantId } };
   next();
 }
 

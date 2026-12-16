@@ -58,33 +58,6 @@ export async function verifyGmailTicket(ticket: string): Promise<string | null> 
   }
 }
 
-const MCP_AUDIENCE = "mcp";
-export const MCP_TOKEN_DAYS = 30;
-
-/**
- * A token for an AI assistant (Claude Code, Claude Desktop) to call /api/mcp as this user. It has
- * an audience, so it never works as a session (and can't mint more tokens); it only says who the
- * user is: their firm, role and what they can see are read from the database on every call.
- */
-export function signMcpToken(userId: string, email: string): Promise<string> {
-  return new SignJWT({ userId, email })
-    .setProtectedHeader({ alg: "HS256" })
-    .setAudience(MCP_AUDIENCE)
-    .setExpirationTime(`${MCP_TOKEN_DAYS}d`)
-    .setIssuedAt()
-    .sign(SECRET);
-}
-
-export async function verifyMcpToken(token: string): Promise<(Session & { expiresAt: number }) | null> {
-  try {
-    const { payload } = await jwtVerify(token, SECRET, { audience: MCP_AUDIENCE });
-    if (typeof payload.userId !== "string" || typeof payload.email !== "string" || !payload.exp) return null;
-    return { userId: payload.userId, email: payload.email, expiresAt: payload.exp };
-  } catch {
-    return null;
-  }
-}
-
 export const authCookieOptions: CookieOptions = {
   httpOnly: true,
   secure: process.env.NODE_ENV === "production",
