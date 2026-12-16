@@ -69,6 +69,28 @@ export interface DiaryDay {
   strip: Record<string, { hearings: number; due: number; notes: number }>;
 }
 
+/** GET /api/diary/calendar: a range of days at a glance (month view, mini calendar, date picker). */
+export interface CalendarHearing {
+  id: string;
+  dueAt: string;
+  allDay: boolean;
+  status: "open" | "done";
+  outcome: Outcome | null;
+  space: { id: string; name: string; court: string | null };
+}
+export interface CalendarDay {
+  hearings: CalendarHearing[];
+  due: number;
+  notes: number;
+}
+export interface DiaryCalendar {
+  from: string;
+  to: string;
+  today: string;
+  scope: Scope;
+  days: Record<string, CalendarDay>;
+}
+
 export interface CaptureMatch {
   id: string;
   name: string;
@@ -111,6 +133,32 @@ export function relativeDay(day: string, today: string) {
   if (day === addDays(today, -1)) return "Yesterday";
   return dayLabel(day, { weekday: "short", day: "numeric", month: "short", year: day.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric" });
 }
+
+/** 0 = Monday … 6 = Sunday (diaries here run Monday to Sunday). */
+export const weekdayIndex = (day: string) => (utc(day).getUTCDay() + 6) % 7;
+export const isWeekend = (day: string) => weekdayIndex(day) >= 5;
+export const monthStart = (day: string) => `${day.slice(0, 7)}-01`;
+
+/** The weeks (Monday first) covering the month of `day`: 5 or 6 rows of 7 dates. */
+export function monthWeeks(day: string): string[][] {
+  const first = monthStart(day);
+  const gridStart = addDays(first, -weekdayIndex(first));
+  const last = addDays(addMonths(first, 1), -1);
+  const weeks: string[][] = [];
+  for (let d = gridStart; d <= last || weeks.length === 0; d = addDays(d, 7)) {
+    weeks.push(Array.from({ length: 7 }, (_, i) => addDays(d, i)));
+  }
+  return weeks;
+}
+
+/** How full a day is, from its hearing count: drives the shading in every calendar. */
+export function loadLevel(hearings: number): 0 | 1 | 2 | 3 {
+  if (hearings === 0) return 0;
+  if (hearings <= 2) return 1;
+  if (hearings <= 5) return 2;
+  return 3;
+}
+export const LOAD_LABEL = ["Free", "Light", "Busy", "Heavy"] as const;
 
 /** Hearing time in the browser's zone, or "All day". */
 export const timeOf = (r: { dueAt: string; allDay: boolean }) =>

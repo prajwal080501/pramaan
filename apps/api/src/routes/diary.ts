@@ -9,6 +9,7 @@ import { diaryDay, dayDate, notesVisibleWhere, type Scope } from "../lib/diary/d
 import { OUTCOMES, parseCapture, type MatterCandidate } from "../lib/diary/parse.js";
 import { openHearingFor, recordOutcome, recordWithoutHearing } from "../lib/diary/outcome.js";
 import { renderDiaryPdf } from "../lib/diary/pdf.js";
+import { CALENDAR_MAX_DAYS, diaryCalendar } from "../lib/diary/calendar.js";
 
 /**
  * The daily diary: the court board, what is due, notes, one-tap hearing outcomes and Quick
@@ -71,6 +72,19 @@ diaryRouter.get(
   h(async (req, res) => {
     const c = ctx(req);
     res.json(await diaryDay(c, dayOf(c, req.query.date), scopeOf(req.query.scope)));
+  })
+);
+
+/** Days from..to (at most CALENDAR_MAX_DAYS): hearings per day with matter and court, counts of what is due and notes. */
+diaryRouter.get(
+  "/calendar",
+  h(async (req, res) => {
+    const c = ctx(req);
+    const { from, to } = req.query;
+    if (!isYmd(from) || !isYmd(to)) throw new ValidationError("from and to must be YYYY-MM-DD");
+    const span = (Date.parse(to) - Date.parse(from)) / 86_400_000;
+    if (span < 0 || span >= CALENDAR_MAX_DAYS) throw new ValidationError(`from..to must be 1 to ${CALENDAR_MAX_DAYS} days`);
+    res.json(await diaryCalendar(c, from, to, scopeOf(req.query.scope)));
   })
 );
 

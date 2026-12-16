@@ -9,14 +9,17 @@ import { Avatar } from "../TeamSheet";
 import { useCapture } from "./QuickCapture";
 import { VoiceButton } from "./VoiceButton";
 import { useIsMac } from "../QuickCreate";
+import { ComingUp, DateTakingPicker, LoadLegend, MiniMonth, MonthView } from "./Calendar";
 import { Checkbox, EmptyRow, GroupedSection, Icons, SegmentedControl, Spinner, button, btnIcon, useConfirm } from "../ui";
 import { api } from "@/lib/matter";
 import {
   DIARY_CHANGED,
+  LOAD_LABEL,
   OUTCOME_LABEL,
   addDays,
   addMonths,
   dayLabel,
+  loadLevel,
   postOnce,
   relativeDay,
   timeOf,
@@ -29,9 +32,12 @@ import {
 } from "@/lib/diary";
 
 /**
- * The daily diary. A strip of days (←/→ to move, T for today), then for the chosen day: the
- * court board with one-tap outcomes, hearings still waiting for an outcome, what is due, and
- * notes. Mine/Firm switches between what is assigned to me and everyone's.
+ * The diary, shaped around a litigator's day. Day view: a summary with how much of the board has
+ * an outcome, hearings still waiting for one, the court board (today's next hearing marked), what
+ * is due, and notes; beside it a month shaded by load and the days coming up. Month view: the
+ * whole month at a glance, for spotting crunch weeks. Recording an adjournment opens a calendar
+ * that shows how full each day already is, so a date can be taken in court on the spot.
+ * Keys: ←/→ move, T today, D day, M month. Mine/Firm switches between mine and everyone's.
  */
 
 const SCOPE_KEY = "verbatix.diaryScope";
@@ -54,6 +60,10 @@ function useScope(): [Scope, (s: Scope) => void] {
   ];
 }
 
+type View = "day" | "month";
+/** Most recent hearings without an outcome shown before "Show all": the backlog shouldn't bury today's board. */
+const PENDING_SHOWN = 3;
+
 const isYmd = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
@@ -62,10 +72,12 @@ export default function DiaryView() {
   const router = useRouter();
   const params = useSearchParams();
   const asked = params.get("date");
+  const view: View = params.get("view") === "month" ? "month" : "day";
   const [scope, setScope] = useScope();
   const [data, setData] = useState<DiaryDay | null>(null);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
+  const [showAllPending, setShowAllPending] = useState(false);
   const { openCapture, setDay } = useCapture();
   const mac = useIsMac();
   const date = isYmd(asked) ? asked : (data?.today ?? null);
@@ -95,26 +107,31 @@ export default function DiaryView() {
     return () => setDay(null);
   }, [data?.date, setDay]);
 
-  const go = (d: string) => router.replace(`/diary?date=${d}`, { scroll: false });
+  const go = (d: string, v: View = view) => router.replace(`/diary?date=${d}${v === "month" ? "&view=month" : ""}`, { scroll: false });
+  const openDay = (d: string) => go(d, "day");
 
   useEffect(() => {
-    if (!data) return;
+    if (!data || !date) return;
     function onKey(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('[role="dialog"]')) return;
-      if (e.key === "ArrowLeft") go(addDays(data!.date, -1));
-      else if (e.key === "ArrowRight") go(addDays(data!.date, 1));
-      else if (e.key.toLowerCase() === "t") go(data!.today);
+      const k = e.key.toLowerCase();
+      if (e.key === "ArrowLeft") go(view === "month" ? addMonths(date!, -1) : addDays(date!, -1));
+      else if (e.key === "ArrowRight") go(view === "month" ? addMonths(date!, 1) : addDays(date!, 1));
+      else if (k === "t") go(data!.today);
+      else if (k === "m") go(date!, "month");
+      else if (k === "d") go(date!, "day");
       else return;
       e.preventDefault();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data]);
+  }, [data, date, view]);
 
   const reload = () => setVersion((v) => v + 1);
   const shown = data && date === data.date ? data : null;
   const outcomeNoteIds = new Set(shown?.courts.flatMap((g) => g.hearings.map((h) => h.outcomeNote?.id)).filter(Boolean));
+  const isToday = !!data && date === data.today;
 
   return (
     <div className="animate-fade-in">
@@ -122,15 +139,28 @@ export default function DiaryView() {
         <div className="min-w-0">
           <h1 className="text-[34px] font-bold leading-tight tracking-tight text-label">Diary</h1>
           <p className="mt-0.5 text-[15px] text-label-2">
-            {date ? dayLabel(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : " "}
-            {date && data && date !== data.today && (
-              <button onClick={() => go(data.today)} className="ml-2 text-brand-600 hover:text-brand-800">
+            {date
+              ? view === "month"
+                ? "Plan the month: darker days are fuller."
+                : dayLabel(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
+              : "\u00a0"}
+            {date && data && !isToday && (
+              <button onClick={() => go(data.today)} className="ml-2 text-brand-600 hover:text-brand-800" title="Today (T)">
                 Back to today
               </button>
             )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl<View>
+            label="Diary view"
+            value={view}
+            onChange={(v) => date && go(date, v)}
+            options={[
+              { value: "day", label: "Day" },
+              { value: "month", label: "Month" },
+            ]}
+          />
           <SegmentedControl<Scope>
             label="Whose diary"
             value={scope}
@@ -140,15 +170,17 @@ export default function DiaryView() {
               { value: "firm", label: "Firm" },
             ]}
           />
-          <a
-            href={date ? `/api/diary/${date}/pdf?scope=${scope}` : undefined}
-            target="_blank"
-            rel="noreferrer"
-            className={button("secondary", "sm")}
-            title="Print the day as a PDF"
-          >
-            <Icons.Printer className="h-4 w-4" /> <span className="hidden sm:inline">Print</span>
-          </a>
+          {view === "day" && (
+            <a
+              href={date ? `/api/diary/${date}/pdf?scope=${scope}` : undefined}
+              target="_blank"
+              rel="noreferrer"
+              className={button("secondary", "sm")}
+              title="Print the day as a PDF"
+            >
+              <Icons.Printer className="h-4 w-4" /> <span className="hidden sm:inline">Print</span>
+            </a>
+          )}
           <button onClick={() => openCapture()} className={button("primary", "sm")} title={`Quick Capture (${mac ? "⌘J" : "Ctrl+J"})`}>
             <Icons.Plus className="h-4 w-4" strokeWidth={2.4} /> Capture
             <kbd className="ml-1 hidden font-sans text-[11px] text-white/75 sm:inline">{mac ? "⌘J" : "Ctrl+J"}</kbd>
@@ -156,54 +188,208 @@ export default function DiaryView() {
         </div>
       </div>
 
-      {date && data && <DateStrip date={date} today={data.today} strip={data.date === date ? data.strip : {}} onPick={go} />}
-
       {error && <p className="mt-6 text-[15px] text-sys-red">{error}</p>}
-      {!shown && !error && (
-        <div className="flex justify-center py-16 text-label-3">
-          <Spinner className="h-5 w-5" />
-        </div>
-      )}
 
-      {shown && (
-        <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-          <div className="space-y-6">
-            {shown.pending.length > 0 && (
-              <GroupedSection title="What happened?" footer="Earlier hearings with no outcome yet. One tap records it and sets the next date.">
-                {shown.pending.map((h) => (
-                  <HearingRow key={h.id} h={h} today={shown.today} showDate onChanged={reload} />
-                ))}
-              </GroupedSection>
+      {view === "month" && date && data && <MonthView date={date} today={data.today} scope={scope} onPick={openDay} onMonth={(m) => go(m)} />}
+
+      {view === "day" && (
+        <div className="lg:grid lg:grid-cols-[264px_minmax(0,1fr)] lg:gap-8">
+          {/* Sidebar: where am I in the month, and what's coming */}
+          <aside className="hidden lg:block">
+            {date && data && (
+              <div className="sticky top-20 space-y-6">
+                <div className="rounded-[14px] bg-white p-3 shadow-[0_0_0_0.5px_rgb(0_0_0/0.06),0_1px_3px_rgb(0_0_0/0.04)]">
+                  <MiniMonth date={date} today={data.today} scope={scope} onPick={openDay} />
+                  <LoadLegend className="mt-3 justify-center" />
+                </div>
+                <ComingUp from={addDays(date, 1)} today={data.today} scope={scope} onPick={openDay} />
+                <p className="px-1 text-[12px] leading-relaxed text-label-3">
+                  <kbd className="font-sans">←</kbd> <kbd className="font-sans">→</kbd> days · <kbd className="font-sans">T</kbd> today ·{" "}
+                  <kbd className="font-sans">M</kbd> month
+                </p>
+              </div>
+            )}
+          </aside>
+
+          <div className="min-w-0">
+            <div className="lg:hidden">
+              {date && data && <DateStrip date={date} today={data.today} strip={data.date === date ? data.strip : {}} onPick={go} />}
+            </div>
+
+            {!shown && !error && (
+              <div className="flex justify-center py-16 text-label-3">
+                <Spinner className="h-5 w-5" />
+              </div>
             )}
 
-            {shown.courts.length === 0 ? (
-              <GroupedSection title="Hearings">
-                <EmptyRow>
-                  No hearings {shown.date === shown.today ? "today" : "on this day"}
-                  {scope === "mine" ? " assigned to you" : ""}.
-                </EmptyRow>
-              </GroupedSection>
-            ) : (
-              shown.courts.map((g) => (
-                <GroupedSection key={g.court} title={<span className="flex items-center gap-1.5"><Icons.Scale className="h-3.5 w-3.5" />{g.court}</span>}>
-                  {g.hearings.map((h) => (
-                    <HearingRow key={h.id} h={h} today={shown.today} onChanged={reload} />
-                  ))}
-                </GroupedSection>
-              ))
+            {shown && (
+              <div className="mt-4 space-y-6 lg:mt-0">
+                <DaySummary day={shown} />
+
+                {shown.pending.length > 0 && (
+                  <GroupedSection
+                    title={
+                      <span className="flex items-center gap-1.5 text-sys-orange">
+                        <span className="h-2 w-2 rounded-full bg-sys-orange" />
+                        What happened? · {shown.pending.length}
+                      </span>
+                    }
+                    footer="Earlier hearings with no outcome yet. One tap records it and sets the next date."
+                  >
+                    {shown.pending.slice(0, showAllPending ? undefined : PENDING_SHOWN).map((h) => (
+                      <HearingRow key={h.id} h={h} today={shown.today} scope={scope} showDate onChanged={reload} />
+                    ))}
+                    {shown.pending.length > PENDING_SHOWN && (
+                      <button
+                        onClick={() => setShowAllPending((v) => !v)}
+                        className="flex w-full items-center justify-center gap-1 px-4 py-2.5 text-[14px] font-medium text-brand-600 transition-colors hover:bg-black/[0.02]"
+                      >
+                        {showAllPending ? "Show fewer" : `Show all ${shown.pending.length}`}
+                        <Icons.ChevronRight className={`h-3.5 w-3.5 transition-transform ${showAllPending ? "-rotate-90" : "rotate-90"}`} />
+                      </button>
+                    )}
+                  </GroupedSection>
+                )}
+
+                {shown.courts.length === 0 ? (
+                  <GroupedSection title="Hearings">
+                    <EmptyRow>
+                      No hearings {shown.date === shown.today ? "today" : "on this day"}
+                      {scope === "mine" ? " assigned to you" : ""}.
+                    </EmptyRow>
+                  </GroupedSection>
+                ) : (
+                  shown.courts.map((g) => {
+                    const done = g.hearings.filter((h) => h.status === "done").length;
+                    return (
+                      <GroupedSection
+                        key={g.court}
+                        title={
+                          <span className="flex items-center gap-1.5">
+                            <Icons.Scale className="h-3.5 w-3.5" />
+                            {g.court}
+                          </span>
+                        }
+                        action={
+                          <span className={`text-[12px] tabular-nums ${done === g.hearings.length ? "text-sys-green" : "text-label-3"}`}>
+                            {done}/{g.hearings.length} recorded
+                          </span>
+                        }
+                      >
+                        {g.hearings.map((h) => (
+                          <HearingRow
+                            key={h.id}
+                            h={h}
+                            today={shown.today}
+                            scope={scope}
+                            isNext={isToday && h.id === nextUp(shown)?.id}
+                            onChanged={reload}
+                          />
+                        ))}
+                      </GroupedSection>
+                    );
+                  })
+                )}
+
+                <div className="grid gap-6 xl:grid-cols-2">
+                  <DueSection day={shown} onChanged={reload} />
+                  <NotesSection date={shown.date} notes={shown.notes.filter((n) => !outcomeNoteIds.has(n.id))} onChanged={reload} />
+                </div>
+              </div>
             )}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
-          <div className="space-y-6">
-            <DueSection day={shown} onChanged={reload} />
-            <NotesSection
-              date={shown.date}
-              notes={shown.notes.filter((n) => !outcomeNoteIds.has(n.id))}
-              onChanged={reload}
+/** Today's first hearing still waiting for an outcome: what the lawyer walks into next. */
+function nextUp(day: DiaryDay): Hearing | undefined {
+  return day.courts
+    .flatMap((g) => g.hearings)
+    .filter((h) => h.status === "open")
+    .sort((a, b) => a.dueAt.localeCompare(b.dueAt))[0];
+}
+
+/* ---------- Day summary: the board at a glance ---------- */
+
+function DaySummary({ day }: { day: DiaryDay }) {
+  const hearings = day.courts.flatMap((g) => g.hearings);
+  const done = hearings.filter((h) => h.status === "done").length;
+  const dueOpen = day.due.today.filter((r) => r.status === "open").length;
+  const pct = hearings.length ? done / hearings.length : 0;
+  const isToday = day.date === day.today;
+  const past = day.date < day.today;
+  const level = loadLevel(hearings.length);
+
+  const stats: { n: number; label: string; tone: string }[] = [
+    { n: hearings.length, label: hearings.length === 1 ? "hearing" : "hearings", tone: "text-brand-600" },
+    { n: day.courts.length, label: day.courts.length === 1 ? "court" : "courts", tone: "text-label" },
+    { n: dueOpen, label: "due", tone: "text-sys-orange" },
+    ...(isToday ? [{ n: day.due.overdue.length, label: "overdue", tone: "text-sys-red" }] : []),
+  ];
+
+  return (
+    <div className="flex items-center gap-5 rounded-[14px] bg-white px-5 py-4 shadow-[0_0_0_0.5px_rgb(0_0_0/0.06),0_1px_3px_rgb(0_0_0/0.04)]">
+      {/* Progress ring: how much of the board has an outcome */}
+      <div className="relative h-[60px] w-[60px] shrink-0" title={`${done} of ${hearings.length} hearings recorded`}>
+        <svg viewBox="0 0 36 36" className="h-full w-full -rotate-90" aria-hidden="true">
+          <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--color-fill)" strokeWidth="3.5" />
+          {hearings.length > 0 && (
+            <circle
+              cx="18"
+              cy="18"
+              r="15.5"
+              fill="none"
+              stroke={pct === 1 ? "var(--color-sys-green)" : "var(--color-brand-600)"}
+              strokeWidth="3.5"
+              strokeLinecap="round"
+              pathLength={100}
+              strokeDasharray={`${pct * 100} 100`}
+              className="transition-[stroke-dasharray] duration-700 ease-spring"
             />
-          </div>
+          )}
+        </svg>
+        <span className="absolute inset-0 flex flex-col items-center justify-center leading-none">
+          {hearings.length > 0 && pct === 1 ? (
+            <Icons.Check className="h-5 w-5 text-sys-green" strokeWidth={2.6} />
+          ) : (
+            <span className="text-[15px] font-bold tabular-nums text-label">
+              {done}
+              <span className="text-label-3">/{hearings.length}</span>
+            </span>
+          )}
+        </span>
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-baseline gap-x-2 text-[13px] font-semibold uppercase tracking-wide text-label-2">
+          {relativeDay(day.date, day.today)}
+          <span className={`rounded-full px-2 py-px text-[11px] normal-case tracking-normal ${["bg-fill text-label-2", "bg-brand-50 text-brand-700", "bg-brand-100 text-brand-800", "bg-brand-200 text-brand-900"][level]}`}>
+            {LOAD_LABEL[level]} day
+          </span>
+        </p>
+        <p className="mt-1 text-[15px] text-label-2">
+          {hearings.length === 0
+            ? past
+              ? "Nothing was listed."
+              : "Nothing listed. A good day for drafting."
+            : pct === 1
+              ? "Every hearing has an outcome."
+              : isToday || past
+                ? `${hearings.length - done} still need an outcome.`
+                : "Outcomes can be recorded on the day."}
+        </p>
+        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
+          {stats.map((s) => (
+            <span key={s.label} className="text-[13px] text-label-2">
+              <b className={`mr-1 text-[17px] font-bold tabular-nums ${s.n ? s.tone : "text-label-4"}`}>{s.n}</b>
+              {s.label}
+            </span>
+          ))}
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -288,7 +474,21 @@ const chip = (active = false) =>
     active ? "bg-brand-600 text-white" : "bg-fill text-label hover:bg-[#dedee3]"
   }`;
 
-function HearingRow({ h, today, showDate = false, onChanged }: { h: Hearing; today: string; showDate?: boolean; onChanged: () => void }) {
+function HearingRow({
+  h,
+  today,
+  scope,
+  showDate = false,
+  isNext = false,
+  onChanged,
+}: {
+  h: Hearing;
+  today: string;
+  scope: Scope;
+  showDate?: boolean;
+  isNext?: boolean;
+  onChanged: () => void;
+}) {
   const { can } = useMe();
   const confirm = useConfirm();
   const [panel, setPanel] = useState<Outcome | null>(null);
@@ -318,10 +518,15 @@ function HearingRow({ h, today, showDate = false, onChanged }: { h: Hearing; tod
   }
 
   return (
-    <div className={`px-4 py-3 ${done ? "bg-black/[0.015]" : ""}`}>
-      <div className="flex items-start gap-3">
+    <div
+      className={`relative px-4 py-3 transition-colors ${done ? "bg-black/[0.015]" : ""} ${isNext ? "bg-brand-50/60" : ""}`}
+      aria-current={isNext ? "step" : undefined}
+    >
+      {isNext && <span className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-brand-600" aria-hidden="true" />}
+      <div className={`flex items-start gap-3 ${done ? "opacity-70" : ""}`}>
         <div className="w-16 shrink-0 pt-0.5 text-[13px] font-semibold tabular-nums text-label">
           {showDate && <span className="block text-[11px] font-medium text-sys-orange">{relativeDay(new Date(h.dueAt).toLocaleDateString("en-CA"), today)}</span>}
+          {isNext && <span className="mb-0.5 block text-[10.5px] font-bold uppercase tracking-wider text-brand-600">Next</span>}
           {timeOf(h)}
         </div>
         <div className="min-w-0 flex-1">
@@ -363,7 +568,7 @@ function HearingRow({ h, today, showDate = false, onChanged }: { h: Hearing; tod
             ))}
             {busy && <Spinner className="ml-1 h-4 w-4 self-center text-label-3" />}
           </div>
-          {panel && <NextDatePanel outcome={panel} base={today} busy={busy} onSave={(x) => void record(panel, x)} onCancel={() => setPanel(null)} />}
+          {panel && <NextDatePanel outcome={panel} base={today} scope={scope} busy={busy} onSave={(x) => void record(panel, x)} onCancel={() => setPanel(null)} />}
           {error && <p className="mt-1.5 text-[13px] text-sys-red">{error}</p>}
         </div>
       )}
@@ -374,12 +579,14 @@ function HearingRow({ h, today, showDate = false, onChanged }: { h: Hearing; tod
 function NextDatePanel({
   outcome,
   base,
+  scope,
   busy,
   onSave,
   onCancel,
 }: {
   outcome: Outcome;
   base: string;
+  scope: Scope;
   busy: boolean;
   onSave: (x: { nextDate?: string; note?: string }) => void;
   onCancel: () => void;
@@ -403,40 +610,36 @@ function NextDatePanel({
     >
       <p className="mb-2 text-[12px] font-medium uppercase tracking-wide text-label-2">
         Next date{!required && <span className="normal-case tracking-normal text-label-3"> (optional)</span>}
+        <span className="ml-1.5 normal-case tracking-normal text-label-3">· numbers are hearings already listed</span>
       </p>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {picks.map(([label, d]) => (
-          <button key={label} type="button" onClick={() => setNext(d)} className={chip(next === d)} title={dayLabel(d, { weekday: "short", day: "numeric", month: "short" })}>
-            {label}
-          </button>
-        ))}
-        <input
-          type="date"
-          value={next}
-          min={base}
-          onChange={(e) => setNext(e.target.value)}
-          aria-label="Next date"
-          className="h-7 rounded-full bg-white px-2.5 text-[13px] text-label shadow-[0_0_0_0.5px_rgb(0_0_0/0.1)] focus:outline-none focus:ring-2 focus:ring-brand-500/35"
-        />
-      </div>
-      <input
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        placeholder="For… (arguments, evidence, reply)"
-        aria-label="Purpose of the next date"
-        className="mt-2 h-9 w-full rounded-[8px] bg-white px-3 text-[14px] text-label shadow-[0_0_0_0.5px_rgb(0_0_0/0.1)] placeholder:text-label-3 focus:outline-none focus:ring-2 focus:ring-brand-500/35"
-      />
-      <div className="mt-2.5 flex items-center justify-between gap-2">
-        <span className="text-[12px] text-label-2">
-          {next ? `Next hearing ${relativeDay(next, base)}, same time and alerts` : required ? "Pick the next date" : ""}
-        </span>
-        <div className="flex gap-1.5">
-          <button type="button" onClick={onCancel} className={button("ghost", "sm")}>
-            Cancel
-          </button>
-          <button type="submit" disabled={busy || (required && !next)} className={button("primary", "sm")}>
-            Save
-          </button>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
+        <DateTakingPicker base={base} value={next} scope={scope} onChange={setNext} />
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {picks.map(([label, d]) => (
+              <button key={label} type="button" onClick={() => setNext(d)} className={chip(next === d)} title={dayLabel(d, { weekday: "short", day: "numeric", month: "short" })}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="For… (arguments, evidence, reply)"
+            aria-label="Purpose of the next date"
+            className="h-9 w-full rounded-[8px] bg-white px-3 text-[14px] text-label shadow-[0_0_0_0.5px_rgb(0_0_0/0.1)] placeholder:text-label-3 focus:outline-none focus:ring-2 focus:ring-brand-500/35"
+          />
+          <p className="text-[12px] text-label-2">
+            {next ? `Next hearing ${relativeDay(next, base)}, same time and alerts.` : required ? "Pick the next date." : ""}
+          </p>
+          <div className="mt-auto flex justify-end gap-1.5">
+            <button type="button" onClick={onCancel} className={button("ghost", "sm")}>
+              Cancel
+            </button>
+            <button type="submit" disabled={busy || (required && !next)} className={button("primary", "sm")}>
+              Save
+            </button>
+          </div>
         </div>
       </div>
     </form>

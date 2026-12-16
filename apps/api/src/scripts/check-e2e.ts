@@ -992,6 +992,22 @@ try {
     `another firm sees none of the diary and gets 404 on it (got ${strangerStatuses.join(",")})`
   );
 
+  const calFrom = addDays(today, -1);
+  const calTo = addDays(next, 1);
+  const cal = await json(dApi(`/calendar?from=${calFrom}&to=${calTo}`));
+  const strangerCal = await json(dApi(`/calendar?from=${calFrom}&to=${calTo}`, "GET", undefined, intruderCookie));
+  const tooLong = await dApi(`/calendar?from=${today}&to=${addDays(today, 70)}`);
+  const backwards = await dApi(`/calendar?from=${next}&to=${today}`);
+  type CalDay = { hearings: { id: string; space: { court: string | null } }[]; due: number };
+  const calDays = cal.days as Record<string, CalDay>;
+  check(
+    calDays[today]?.hearings.some((x) => x.id === todays.id) &&
+      calDays[next]?.hearings.some((x) => x.id === nextHearing.id && x.space.court === "Bombay High Court") &&
+      calDays[next].due >= 1 &&
+      Object.keys(strangerCal.days).length === 0 && tooLong.status === 400 && backwards.status === 400,
+    "the diary calendar shows each day's hearings with their court; another firm sees an empty calendar; bad ranges are 400"
+  );
+
   const savedProvider = process.env.EMAIL_PROVIDER;
   process.env.EMAIL_PROVIDER = "console";
   await p.reminder.create({ data: { spaceId: dSpace.id, title: "Hearing", kind: "hearing", dueAt: zonedTime(today, 15, 0, tz), assigneeId: user.id } });
