@@ -16,16 +16,14 @@ export async function proxy(request: NextRequest) {
   }
 
   const token = request.cookies.get("token")?.value;
-  if (!token) {
-    return NextResponse.redirect(new URL("/login", request.url));
+  const signedIn = token ? await jwtVerify(token, SECRET).then(() => true, () => false) : false;
+
+  // "/" is the public landing page; signed-in people go straight to their dashboard.
+  if (pathname === "/") {
+    return signedIn ? NextResponse.redirect(new URL("/dashboard", request.url)) : NextResponse.next();
   }
 
-  try {
-    await jwtVerify(token, SECRET);
-    return NextResponse.next();
-  } catch {
-    return NextResponse.redirect(new URL("/login", request.url));
-  }
+  return signedIn ? NextResponse.next() : NextResponse.redirect(new URL("/login", request.url));
 }
 
 export const config = {
